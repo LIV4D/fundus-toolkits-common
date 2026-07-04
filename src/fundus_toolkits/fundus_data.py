@@ -244,13 +244,13 @@ class FundusData:
         self._immutable = immutable
 
     @classmethod
-    def empty_like(cls, data: ImageSource, immutable: bool = False) -> Self:
+    def empty_like(cls, data: ImageSource, immutable: bool = False, name: str | None = None) -> Self:
         """Convert the given data to a fundus image format (numpy array of shape (3, H, W) and type float32)."""
-        name = None
-        if isinstance(data, str):
-            name = Path(data).stem
-        elif isinstance(data, Path):
-            name = data.stem
+        if name is None:
+            if isinstance(data, str):
+                name = Path(data).stem
+            elif isinstance(data, Path):
+                name = data.stem
         return cls(shape=data, name=name, immutable=immutable)
 
     type Fields = Literal["image", "fundus_mask", "vessels", "av", "od", "macula"]
