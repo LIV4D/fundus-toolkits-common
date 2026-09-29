@@ -191,7 +191,8 @@ def basic_fundus_pre_postprocessing(
     pad: int = 0,
     pad_to_multiple: Optional[int] = None,
     ensure_square: bool = False,
-    auto_resize=True,
+    auto_resize: Literal["exact", "approx", "warn"] = "approx",
+    resize_with_PIL: bool = False,
     final_activation: Optional[Literal["softmax", "sigmoid"]] = None,  # noqa: F821
 ) -> PrePostProcessing:
     """Create a basic pre/post-processing pipeline for fundus images.
@@ -212,8 +213,13 @@ def basic_fundus_pre_postprocessing(
         If provided, pad the input image with this many pixels on each side, by default 0.
     pad_to_multiple : Optional[int], optional
         If provided, pad the input image to be a multiple of this value, by default None.
-    auto_resize : bool, optional
-        Whether to automatically resize the input image, by default True.
+    auto_resize : Literal["exact", "approx", "warn"], optional
+        Whether to automatically resize the input image, by default "approx". Options are:
+        - "exact": Resize the image if its size is not exactly equal to the standard resolution.
+        - "approx": Resize the image if its size is not within 75% to 140% of the standard resolution.
+        - "warn": Only warn if the image size is not within 75% to 140% of the standard resolution
+    resize_with_PIL : bool, optional
+        Whether to use PIL for resizing rather than torch, by default False.
 
     Returns
     -------
@@ -264,14 +270,33 @@ def basic_fundus_pre_postprocessing(
         preprocessing_info: dict[str, Any] = {"final_shape": final_shape}
 
         # --- Resize if necessary ---
-        if standard_resolution is not None and not (
-            standard_resolution * 0.75 < x.shape[-1] < standard_resolution * 1.4
-        ):
-            if auto_resize:
-                f = standard_resolution / x.shape[-1]  # Assume the image is cropped
-                x = torch.nn.functional.interpolate(x, scale_factor=(f,) * 2, mode="bilinear")
+        if standard_resolution is not None:
+            same = x.shape[-1] == standard_resolution
+            approx_same = same or standard_resolution * 0.75 <= x.shape[-1] <= standard_resolution * 1.4
+            if (auto_resize == "exact" and not same) or (auto_resize == "approx" and not approx_same):
+                f = standard_resolution / max(x.shape[-2], x.shape[-1])  # Assume the image is cropped
+
+                if resize_with_PIL:
+                    import numpy as np
+                    from PIL import Image
+
+                    out_shape = (int(round(x.shape[-1] * f)), int(round(x.shape[-2] * f)))
+
+                    def resize_with_pil(img: torch.Tensor) -> torch.Tensor:
+                        img = img.permute(1, 2, 0).numpy(force=True)  # (C, H, W) -> (H, W, C)
+                        img = Image.fromarray((img * 255).astype(np.uint8), mode="RGB")
+                        img = img.resize(out_shape)
+                        img = torch.from_numpy(np.array(img).astype(np.float32) / 255.0)
+                        return img.permute(2, 0, 1).to(x.device)  # (H, W, C) -> (C, H, W)
+
+                    x = torch.stack([resize_with_pil(img) for img in x])
+                else:
+                    x = torch.nn.functional.interpolate(
+                        x, size=(int(round(x.shape[-2] * f)), int(round(x.shape[-1] * f))), mode="bilinear"
+                    )
+
                 preprocessing_info["scale_factor"] = f
-            else:
+            elif auto_resize == "warn" and not approx_same:
                 warnings.warn(
                     f"Image size {x.shape[-2:]} is not optimal for {model_name}.\n"
                     f"Consider resizing the image to a size close to 1024x1024.",

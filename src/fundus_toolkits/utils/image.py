@@ -11,14 +11,14 @@ import numpy.typing as npt
 
 from .color import parse_color
 from .geometric import ABSENT, Point
-from .safe_import import import_cv2, is_torch_tensor
+from .safe_import import import_cv2
+from .typing import is_torch_tensor
 
 if TYPE_CHECKING:
     import torch
 
     from .color import ColorSpec
-    from .safe_import import TensorOrArray
-    from .typing import PathLike
+    from .typing import PathLike, TensorOrArray
 
 
 ########################################################################################################################
@@ -221,7 +221,13 @@ def write_image(
 
     if img.ndim == 3 and img.shape[2] not in {1, 3, 4} and img.shape[0] in {1, 3, 4}:
         img = np.transpose(img, (1, 2, 0))  # CHW to HWC
-    if (np.issubdtype(img.dtype, np.floating) and (img.max() <= 1.0 and img.min() >= 0.0)) or img.dtype == np.bool_:
+    if np.issubdtype(img.dtype, np.floating):
+        min_val, max_val = img.min(), img.max()
+        if min_val < 0.0:
+            img = (img - min_val) / (max_val - min_val)
+        elif max_val > 1.0:
+            img = img / max_val
+    if np.issubdtype(img.dtype, np.floating) or img.dtype == np.bool_:
         img = img * 255
     img = img.astype(np.uint8)
 

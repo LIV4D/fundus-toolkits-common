@@ -2,16 +2,13 @@ from __future__ import annotations
 
 import os
 from types import ModuleType
-from typing import TYPE_CHECKING, TypeGuard, TypeVar
+from typing import TYPE_CHECKING, TypeGuard, TypeVar, TypeAlias
 
 _cv2 = None
 
 if TYPE_CHECKING:
-    import numpy.typing as npt
     import torch
     import cv2
-
-    TensorOrArray = TypeVar("TensorOrArray", torch.Tensor, npt.NDArray)
 
 
 def __getattr__(name: str) -> ModuleType:
@@ -57,15 +54,3 @@ def import_cv2() -> ModuleType:
             "we can't add it to the dependencies to prevent versions conflict.\n"
             "\t Please install it by yourself using `pip install opencv-python-headless`."
         )
-
-
-def is_torch_tensor(x) -> TypeGuard[torch.Tensor]:
-    """Check if the input is a torch.Tensor.
-
-    If the type of the input not named "Tensor", it will return False without importing torch.
-    """
-    if type(x).__qualname__ == "Tensor":
-        import torch
-
-        return isinstance(x, torch.Tensor)
-    return False

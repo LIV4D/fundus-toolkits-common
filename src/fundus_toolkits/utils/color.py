@@ -1,9 +1,91 @@
-from typing import Generator
+from typing import Generator, overload, Literal
 
 import numpy as np
 import numpy.typing as npt
 
 type ColorSpec = str | tuple[int, int, int] | tuple[float, float, float] | npt.NDArray[np.uint8]
+
+
+@overload
+def colormap(name="catppuccin", format: Literal["hex"] = "hex") -> list[str]: ...
+@overload
+def colormap(name="catppuccin", format: Literal["rgb"] = "rgb") -> npt.NDArray[np.uint8]: ...
+def colormap(name="catppuccin", format: Literal["hex", "rgb"] = "hex") -> list[str] | npt.NDArray[np.uint8]:
+    assert isinstance(name, str), f"Invalid colormap name {name}. Must be str."
+    if format == "rgb":
+        return np.array([parse_color(c) for c in colormap(name, format="hex")], dtype=np.uint8)
+    match name:
+        case "catppuccin" | "catppuccin-frappe":
+            return [
+                "#8caaee",  # Blue
+                "#99d1db",  # Sky
+                "#a6d189",  # Green
+                "#ef9f76",  # Peach
+                "#e78284",  # Red
+                "#f4b8e4",  # Pink
+                "#f2d5cf",  # Rosewater
+                "#babbf1",  # Lavender
+                "#85c1dc",  # Sapphire
+                "#81c8be",  # Teal
+                "#e5c890",  # Yellow
+                "#ea999c",  # Maroon
+                "#ca9ee6",  # Mauve
+                "#eebebe",  # Flamingo
+            ]
+
+        case "catppuccin-latte":
+            return [
+                "#1e66f5",  # Blue
+                "#04a5e5",  # Sky
+                "#40a02b",  # Green
+                "#fe640b",  # Peach
+                "#d20f39",  # Red
+                "#ea76cb",  # Pink
+                "#dc8a78",  # Rosewater
+                "#7287fd",  # Lavender
+                "#209fb5",  # Sapphire
+                "#179299",  # Teal
+                "#df8e1d",  # Yellow
+                "#e64553",  # Maroon
+                "#8839ef",  # Mauve
+                "#dd7878",  # Flamingo
+            ]
+        case "catppuccin-machiato":
+            return [
+                "#8aadf4",  # Blue
+                "#91d7e3",  # Sky
+                "#a6da95",  # Green
+                "#f5a97f",  # Peach
+                "#ed8796",  # Red
+                "#f5bde6",  # Pink
+                "#f4dbd6",  # Rosewater
+                "#b7bdf8",  # Lavender
+                "#7dc4e4",  # Sapphire
+                "#8bd5ca",  # Teal
+                "#eed49f",  # Yellow
+                "#ee99a0",  # Maroon
+                "#c6a0f6",  # Mauve
+                "#f0c6c6",  # Flamingo
+            ]
+        case "catppuccin-macha":
+            return [
+                "#89b4fa",  # Blue
+                "#89dceb",  # Sky
+                "#a6e3a1",  # Green
+                "#fab387",  # Peach
+                "#f38ba8",  # Red
+                "#f5c2e7",  # Pink
+                "#f5e0dc",  # Rosewater
+                "#b4befe",  # Lavender
+                "#74c7ec",  # Sapphire
+                "#94e2d5",  # Teal
+                "#f9e2af",  # Yellow
+                "#eba0ac",  # Maroon
+                "#cba6f7",  # Mauve
+                "#f2cdcd",  # Flamingo
+            ]
+        case _:
+            return [check_color(name)]
 
 
 def parse_color(color: ColorSpec) -> npt.NDArray[np.uint8]:

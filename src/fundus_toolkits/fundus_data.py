@@ -24,8 +24,7 @@ from .utils.image import (
     read_image_shape,
 )
 from .utils.math import fit_circle
-from .utils.safe_import import is_torch_tensor
-from .utils.typing import Bool1DArray, PointArrayLike, as_points
+from .utils.typing import Bool1DArray, PointArrayLike, as_points, is_torch_tensor
 
 if TYPE_CHECKING:
     import torch
@@ -270,7 +269,7 @@ class FundusData:
         *,
         reshape_method: ReshapeMethods = ReshapeMethod.RAISE,
         crop_pad: Optional[Rect] = None,
-        roi: Optional[Rect] = None,
+        domain: Optional[Rect] = None,
         inplace: bool = False,
     ) -> Self:
         """Return a copy of this FundusData with updated fields. The fields that are not specified are kept unchanged.
@@ -304,7 +303,14 @@ class FundusData:
             - "crop": crop or pad the image to the target shape.
             - "raise": (by default) raise an error if the shape is different from the target shape.
         crop_pad : Optional[Rect], optional
-            If specified, crop or pad the images to the given rectangle before resizing.
+            If specified, crop or pad the provided images to the given rectangle before resizing.
+        domain: Optional[Rect], optional
+            Specify the domain of the provided images in the current FundusData spatial coordinates. If None, the provided images are assumed to span over the a rectangle of size `self.shape` starting at the origin (0, 0).
+
+            After the initial crop (if `crop_pad` is specified), the provided images are resized to the ``domain`` size and cropped to ``self.shape``.
+
+            This is especially useful
+
         inplace : bool, optional
             If True, update this FundusData in place and return it. Otherwise, return a new FundusData with the updated fields.
 
@@ -331,13 +337,15 @@ class FundusData:
             target_shape: Tuple[int, int]
 
         shape_opts = ShapeOpts(
-            crop_pad=crop_pad, reshape_method=reshape_method, target_shape=self.shape if roi is None else roi.shape
+            crop_pad=crop_pad,
+            reshape_method=reshape_method,
+            target_shape=self.shape if domain is None else domain.shape,
         )
 
         def roi_crop(img):
-            if roi is None:
+            if domain is None:
                 return img
-            return Rect.from_size(self.shape).crop_pad_image(img, copy=False)
+            return Rect.from_size(self.shape).crop_pad_image(img, origin=-domain.top_left, copy=False)
 
         if image is not ...:
             other._image = roi_crop(other.load_fundus_image(image, **shape_opts))
@@ -352,11 +360,11 @@ class FundusData:
         if od is not ...:
             seg_map, center, other._od_size = other.load_od_macula(od, **shape_opts, fit_ellipse=True)
             other._od = roi_crop(seg_map)
-            other._od_center = center if roi is None else center + roi.top_left
+            other._od_center = center
         if macula is not ...:
             seg_map, center = other.load_od_macula(macula, **shape_opts)
             other._macula = roi_crop(seg_map)
-            other._macula_center = center if roi is None else center + roi.top_left
+            other._macula_center = center
 
         if od_center is not ...:
             other._od_center = Point.parse(od_center)
@@ -1392,7 +1400,7 @@ class FundusData:
         AVLabel.UNK: np.array([0, 255, 0], np.uint8),  # Green
     }
 
-    def draw(self, labels_opacity=0.5, *, vessels_on_top=False, view=None):
+    def draw(self, labels_opacity=0.5, *, vessels_on_top=False, view=None, disc: bool = True, macula: bool = True):
         from jppype import Mosaic, View2D
 
         if isinstance(view, Mosaic):
@@ -1419,11 +1427,11 @@ class FundusData:
         else:
             labels = np.zeros(self.shape, dtype=np.uint8)
 
-        if self._od is not None:
+        if disc and self._od is not None:
             od = self._od & ~self.vessels if vessels_on_top else self._od
             labels[od] = 10
 
-        if self._macula is not None:
+        if macula and self._macula is not None:
             macula = self._macula & ~self.vessels if vessels_on_top else self._macula
             labels[macula] = 11
 
@@ -1449,6 +1457,7 @@ class FundusData:
 
         if self._image is not None:
             other._image, _ = transform.warp(self._image, src_top_left, dst_domain, channel_last=False)
+            other._image = np.clip(other._image, 0, 1)
         if self._roi_mask is not None:
             other._roi_mask, _ = transform.warp(self._roi_mask, src_top_left, dst_domain)
         if self._roi_specs is not None:
@@ -1660,7 +1669,7 @@ class FundusData:
         except AttributeError:
             raise ValueError("Cannot crop to ROI: no ROI mask available.") from None
 
-        r = roi_specs.to_rect(ensure_square=ensure_square, pad=pad)
+        r = roi_specs.to_rect(ensure_square=ensure_square, pad=pad).to_int()
         fundus = self.crop(r)
         return (fundus, r) if return_roi else fundus
 

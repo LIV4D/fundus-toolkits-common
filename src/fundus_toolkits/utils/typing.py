@@ -1,29 +1,35 @@
 from __future__ import annotations
 
-from typing import Literal, Sequence
+from typing import Literal, Sequence, TYPE_CHECKING, TypeVar, TypeAlias, TypeGuard
 
 import numpy as np
 import numpy.typing as npt
-import pandas as pd
 from pathlib import Path
 
 PathLike = str | Path
+
+if TYPE_CHECKING:
+    import torch
+    import pandas as pd
+
+    Tensor: TypeAlias = torch.Tensor
+    TensorOrArray = TypeVar("TensorOrArray", torch.Tensor, npt.NDArray)
 
 type Int1DArray = np.ndarray[tuple[int], np.dtype[np.int_]]
 type Int2DArray = np.ndarray[tuple[int, int], np.dtype[np.int_]]
 type Int3DArray = np.ndarray[tuple[int, int, int], np.dtype[np.int_]]
 type RecursiveIntlist = list[int] | list[RecursiveIntlist]
 type IntArrayLike = npt.NDArray[np.integer] | int | RecursiveIntlist
-type Int1DArrayLike = npt.NDArray[np.integer] | int | list[int]
-type Int2DArrayLike = npt.NDArray[np.integer] | list[int] | list[list[int]]
-type Int3DArrayLike = npt.NDArray[np.integer] | list[list[int]] | list[list[list[int]]]
+type Int1DArrayLike = npt.NDArray[np.integer] | int | Sequence[int]
+type Int2DArrayLike = npt.NDArray[np.integer] | Sequence[int] | Sequence[Sequence[int]]
+type Int3DArrayLike = npt.NDArray[np.integer] | Sequence[Sequence[int]] | Sequence[Sequence[Sequence[int]]]
 
 type Bool1DArray = np.ndarray[tuple[int], np.dtype[np.bool_]]
 type Bool2DArray = np.ndarray[tuple[int, int], np.dtype[np.bool_]]
 type RecursiveBoollist = list[bool] | list[RecursiveBoollist]
 type BoolArrayLike = npt.NDArray[np.bool_] | bool | RecursiveBoollist
-type Bool1DArrayLike = npt.NDArray[np.bool_] | bool | list[bool]
-type Bool2DArrayLike = npt.NDArray[np.bool_] | list[bool] | list[list[bool]]
+type Bool1DArrayLike = npt.NDArray[np.bool_] | bool | Sequence[bool]
+type Bool2DArrayLike = npt.NDArray[np.bool_] | Sequence[bool] | Sequence[Sequence[bool]]
 
 
 type RecursiveFloatlist = list[float] | list[RecursiveFloatlist]
@@ -32,8 +38,10 @@ type Float1DArray = np.ndarray[tuple[int], np.dtype[np.float64]]
 type Float2DArray = np.ndarray[tuple[int, int], np.dtype[np.float64]]
 type Float3DArray = np.ndarray[tuple[int, int, int], np.dtype[np.float64]]
 type Float1DArrayLike = npt.NDArray[np.floating] | float | list[float] | Int1DArrayLike
-type Float2DArrayLike = npt.NDArray[np.floating] | list[float] | list[list[float]] | Int2DArrayLike
-type Float3DArrayLike = npt.NDArray[np.floating] | list[list[float]] | list[list[list[float]]] | Int3DArrayLike
+type Float2DArrayLike = npt.NDArray[np.floating] | Sequence[float] | Sequence[Sequence[float]] | Int2DArrayLike
+type Float3DArrayLike = (
+    npt.NDArray[np.floating] | Sequence[Sequence[float]] | Sequence[Sequence[Sequence[float]]] | Int3DArrayLike
+)
 
 
 def as_float_1d(arr: Float1DArrayLike) -> Float1DArray:
@@ -94,6 +102,7 @@ type FloatPairArrayLike = (
     | list[list[float | int]]
     | tuple[float | int, float | int]
     | Sequence[tuple[float | int, float | int]]
+    | Sequence[FloatPair]
     | dict[int, float | int]
 )
 type FloatPairMap = np.ndarray[tuple[int, int, Literal[2]], np.dtype[np.float64]]
@@ -161,3 +170,17 @@ def as_float_pairs_map(pairs: Float3DArrayLike) -> FloatPairMap:
         "The provided input cannot be converted to a 3D array of shape (N, M, 2)."
     )
     return arr  # type: ignore
+
+
+def is_torch_tensor(x) -> TypeGuard[torch.Tensor]:
+    """Check if the input is a torch.Tensor.
+
+    If the type of the input not named "Tensor", it will return False without importing torch.
+    """
+    if type(x).__qualname__ == "Tensor":
+        try:
+            import torch
+        except ImportError:
+            return False
+        return isinstance(x, torch.Tensor)
+    return False

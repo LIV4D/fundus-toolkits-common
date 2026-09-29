@@ -319,7 +319,7 @@ class Rect(NamedTuple):
 
         src_domain = Rect.from_size(image.shape[-2:])
         if origin is not None:
-            src_domain -= Point.parse(origin)
+            src_domain -= Point.parse(origin).to_int()
         src_slice, dst_slice = crop_pad_slices(src_domain, self, prefix_ellipsis=True)
 
         if copy or not src_domain.contains(self):
