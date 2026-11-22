@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import typing
+import warnings
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, Optional, Tuple, TypeVar, overload
-import warnings
 
 import numpy as np
 import numpy.typing as npt
