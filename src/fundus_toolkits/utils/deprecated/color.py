@@ -1,4 +1,4 @@
-from typing import Generator, overload, Literal
+from typing import Generator, Literal, overload
 
 import numpy as np
 import numpy.typing as npt

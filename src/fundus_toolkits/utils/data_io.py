@@ -1,7 +1,8 @@
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
-from .typing import PathLike
+
+from glakit.typing import PathLike
 
 IMAGE_EXTENSIONS = ["jpg", "jpeg", "png", "tif", "tiff", "bmp"]
 

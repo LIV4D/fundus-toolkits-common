@@ -3,7 +3,7 @@
 name = "fundus-toolkits-common"
 version = '0.0.5'
 authors = [
-    {name= 'Gabriel Lepetit-Aimon', email= 'gabriel.lepetit-aimon@polymtl.ca'},
+    { name = 'Gabriel Lepetit-Aimon', email = 'gabriel.lepetit-aimon@polymtl.ca' },
 ]
 description = """A package containing classes and functions common to the series of ``fundus-...-toolkit`` packages."""
 readme = 'README.md'
@@ -17,9 +17,7 @@ classifiers = [
     "Operating System :: OS Independent",
 ]
 
-dependencies = [
-    'numpy',
-]
+dependencies = ['numpy']
 
 [project.urls]
 Homepage = 'https://github.com/liv4d/fundus-toolkits-common'
@@ -28,17 +26,15 @@ Source = 'https://github.com/liv4d/fundus-toolkits-common'
 
 [project.optional-dependencies]
 dev = [
-    'sphinx',           
+    'sphinx',
     'sphinx-rtd-theme', # Read the docs theme
     'nbsphinx',         # To include notebook in doc
-	'ipython'           # (also required to parse notebook)
+    'ipython',          # (also required to parse notebook)
 ]
-cv2 = [
-    'opencv-python-headless',
-]
+cv2 = ['opencv-python-headless']
 
 [tool.setuptools]
-package-dir = {"" = "src"}
+package-dir = { "" = "src" }
 
 
 [tool.ruff]
@@ -56,12 +52,19 @@ target-version = "py312"
 
 [tool.ruff.isort]
 known-first-party = ["fundus_vessels_toolkit"]
-section-order = ["future", "standard-library", "third-party", "steered_cnn", "first-party", "local-folder"]
+section-order = [
+    "future",
+    "standard-library",
+    "third-party",
+    "glakit",
+    "first-party",
+    "local-folder",
+]
 
 [tool.ruff.isort.sections]
 "steered_cnn" = ["steered_cnn"]
 
 [tool.pytest.ini_options]
-addopts          = "--doctest-modules src/fundus_toolkits_common --doctest-ignore-import-errors --doctest-report ndiff"
-testpaths        = ["tests"]
+addopts = "--doctest-modules src/fundus_toolkits_common --doctest-ignore-import-errors --doctest-report ndiff"
+testpaths = ["tests"]
 doctest_optionflags = ["NORMALIZE_WHITESPACE", "ELLIPSIS"]

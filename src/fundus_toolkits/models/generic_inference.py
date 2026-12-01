@@ -6,9 +6,9 @@ from typing import Literal, NotRequired, Protocol, TypedDict, TypeGuard, overloa
 import numpy as np
 import numpy.typing as npt
 import torch
+from glakit.typing import PathLike
 
 from ..fundus_data import FundusData
-from ..utils.typing import PathLike
 
 
 class FundusInferenceInternalFunc[**P](Protocol):
@@ -211,7 +211,7 @@ class GenericFundusInference[**P]:
             elif is_fundus_data_sequence(fundus_data):
                 for d, mask in zip(fundus_data, fundus_masks_, strict=True):
                     if not d.has_roi_mask:
-                        d.update(fundus_mask=mask, inplace=True)
+                        d.update(roi_mask=mask, inplace=True)
 
             # Stack masks
             fundus_mask = np.stack(fundus_masks_, axis=0)
@@ -245,7 +245,8 @@ class GenericFundusInference[**P]:
             f"fundus_mask must have the same batch size as fundus. Got {fundus_mask.shape[0]} and {fundus.shape[0]}."
         )
         assert fundus_mask.shape[-2:] == fundus.shape[-2:], (
-            f"fundus_mask must have the same height and width as fundus. Got {fundus_mask.shape[-2:]} and {fundus.shape[-2:]}."
+            "fundus_mask must have the same height and width as fundus."
+            f"Got {fundus_mask.shape[-2:]} and {fundus.shape[-2:]}."  # noqa: E501
         )
 
         return fundus_mask
@@ -260,10 +261,12 @@ class GenericFundusInference[**P]:
         if fundus_mask is not None:
             assert fundus_mask.ndim == 3, f"fundus_mask must have shape BHW. Got {fundus_mask.shape}."
             assert fundus_mask.shape[0] in (1, map.shape[0]), (
-                f"fundus_mask must have the same batch size as output map. Got {fundus_mask.shape[0]} and {map.shape[0]}."
+                "fundus_mask must have the same batch size as output map."
+                f"Got {fundus_mask.shape[0]} and {map.shape[0]}."
             )
             assert fundus_mask.shape[-2:] == map.shape[-2:], (
-                f"fundus_mask must have the same height and width as output map. Got {fundus_mask.shape[-2:]} and {map.shape[-2:]}."
+                "fundus_mask must have the same height and width as output map."
+                f"Got {fundus_mask.shape[-2:]} and {map.shape[-2:]}."
             )
             fundus_mask = fundus_mask.to(map.device)
             if map.ndim == 4:

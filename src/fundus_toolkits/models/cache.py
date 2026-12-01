@@ -1,6 +1,6 @@
 __all__ = ["cache_model", "clear_gpu_cache"]
-from functools import lru_cache
 from collections.abc import Callable
+from functools import lru_cache
 from typing import Any
 
 import torch
@@ -24,7 +24,7 @@ def cache_model(
     ... def load_model(model_name: str) -> torch.nn.Module:
     ...     # Load the model here
     ...     return model
-    """
+    """  # noqa: E501
 
     def decorator(f: Callable[..., torch.nn.Module]) -> Callable[..., torch.nn.Module]:
         f_decorated = lru_cache(maxsize=max_size)(f)

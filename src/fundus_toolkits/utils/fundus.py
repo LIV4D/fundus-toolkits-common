@@ -56,9 +56,9 @@ def fundus_ROI(
         The ROI mask.
 
     """  # noqa: E501
-    from .safe_import import import_cv2
+    from glakit.safe_import import import_cv2
 
-    cv2 = import_cv2()
+    cv2 = import_cv2("fundus_toolkits")
 
     padding = blur_radius + smoothing_radius
     fundus_red = np.pad(fundus[0], ((padding, padding), (padding, padding)), mode="constant")

@@ -1,7 +1,5 @@
 import numpy as np
-
-from .geometric import Point
-from .typing import PointArrayLike, as_points
+from glakit.geometry import Point, PointArrayLike, as_points
 
 
 def ensure_superior_multiple(x, m):
@@ -37,4 +35,4 @@ def fit_circle(points: PointArrayLike) -> tuple[Point, float]:
     B = np.array([(x * x_y_sqr).sum(), (y * x_y_sqr).sum(), x_y_sqr.sum()])
     a, b, c = np.linalg.solve(A, B)
 
-    return Point(float(b), float(a)), float(np.sqrt(a**2 + b**2 + c))
+    return Point(b, a), float(np.sqrt(a**2 + b**2 + c))

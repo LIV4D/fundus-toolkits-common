@@ -1,39 +1,50 @@
 from __future__ import annotations
 
 import typing
+from collections.abc import Generator
 from copy import copy
 from dataclasses import dataclass
 from enum import Enum, IntEnum
 from pathlib import Path
 from types import EllipsisType
-from typing import TYPE_CHECKING, Literal, Optional, Self, Tuple, TypeAlias, TypedDict, overload, Generator
+from typing import TYPE_CHECKING, Literal, Self, TypedDict, overload
 
 import numpy as np
 import numpy.typing as npt
+from glakit.geometry import (
+    ABSENT,
+    IntPoint,
+    IntPointLike,
+    IntRect,
+    IntRectLike,
+    Point,
+    PointArrayLike,
+    PointArrayLikeStrict,
+    PointLikeStrict,
+    Rect,
+    as_int_point,
+    as_points,
+)
+from glakit.typing import Bool1DArray, Bool2DArray, is_torch_tensor
 
-from .transform import AffineTransform, Bool2DArray, ResizeTranslation, Transform
+from .transform import AffineTransform, ResizeTranslation, Transform
 from .utils.data_io import most_common_image_ext
-from .utils.geometric import Point, Rect
 from .utils.image import (
     crop_pad_center,
     find_centroid,
     label_map_to_rgb,
     read_image,
+    read_image_shape,
     resize,
     write_image,
-    read_image_shape,
 )
 from .utils.math import fit_circle
-from .utils.typing import Bool1DArray, PointArrayLike, as_points, is_torch_tensor
 
 if TYPE_CHECKING:
     import torch
-
-    from .utils.typing import PathLike
+    from glakit.typing import PathLike
 
     type ImageSource = torch.Tensor | npt.NDArray | PathLike  # | Sequence[PathLike]
-
-ABSENT = Point(float("nan"), float("nan"))
 
 
 class ReshapeMethod(str, Enum):
@@ -61,7 +72,7 @@ class ReshapeMethod(str, Enum):
             ) from e
 
 
-ReshapeMethods: TypeAlias = Literal["resize", "crop", "raise"] | ReshapeMethod
+type ReshapeMethods = Literal["resize", "crop", "raise"] | ReshapeMethod
 
 
 class AVLabel(IntEnum):
@@ -84,8 +95,8 @@ class AVLabel(IntEnum):
 
     @classmethod
     def select_label(
-        cls, artery: Optional[bool] = None, vein: Optional[bool] = None, unknown: Optional[bool] = None
-    ) -> Tuple[Self, ...]:
+        cls, artery: bool | None = None, vein: bool | None = None, unknown: bool | None = None
+    ) -> tuple[Self, ...]:
         """Select the label corresponding to the given conditions.
 
         Parameters
@@ -99,7 +110,7 @@ class AVLabel(IntEnum):
 
         Returns
         -------
-        Tuple[AVLabel, ...]
+        tuple[AVLabel, ...]
             The labels corresponding to the given conditions.
         """
         if all(not v for v in (artery, vein, unknown)):
@@ -153,7 +164,7 @@ class FundusData:
         elif isinstance(shape, np.ndarray) or is_torch_tensor(shape):
             shape_ = tuple(shape.shape[-2:])  # type: ignore[assignment]
         else:
-            shape_: Optional[Tuple[int, int]] = shape  # type: ignore
+            shape_: tuple[int, int] | None = shape  # type: ignore
         assert shape_ is None or (isinstance(shape_, tuple) and len(shape_) == 2), "Shape must be a tuple of (H, W)."
 
         if image is not None:
@@ -220,8 +231,8 @@ class FundusData:
                 self._od, self._od_center, self._od_size = od, od_center, od_size
         else:
             self._od = None
-            self._od_center = None if od_center is None else Point.parse(od_center)
-            self._od_size = None if od_size is None else Point.parse(od_size)
+            self._od_center = None if od_center is None else Point(od_center)
+            self._od_size = None if od_size is None else Point(od_size)
 
         if macula is not None:
             if check_validity:
@@ -233,7 +244,7 @@ class FundusData:
                 self._macula, self._macula_center = macula, macula_center
         else:
             self._macula = None
-            self._macula_center = None if macula_center is None else Point.parse(macula_center)
+            self._macula_center = None if macula_center is None else Point(macula_center)
 
         if shape_ is None:
             raise ValueError("No data was provided to initialize the FundusData.")
@@ -268,8 +279,8 @@ class FundusData:
         name: str | EllipsisType = ...,
         *,
         reshape_method: ReshapeMethods = ReshapeMethod.RAISE,
-        crop_pad: Optional[Rect] = None,
-        domain: Optional[Rect] = None,
+        crop_pad: IntRect | None = None,
+        domain: IntRect | None = None,
         inplace: bool = False,
     ) -> Self:
         """Return a copy of this FundusData with updated fields. The fields that are not specified are kept unchanged.
@@ -302,9 +313,9 @@ class FundusData:
             - "resize": resize the image to the target shape.
             - "crop": crop or pad the image to the target shape.
             - "raise": (by default) raise an error if the shape is different from the target shape.
-        crop_pad : Optional[Rect], optional
+        crop_pad : IntRect | None, optional
             If specified, crop or pad the provided images to the given rectangle before resizing.
-        domain: Optional[Rect], optional
+        domain: IntRect | None, optional
             Specify the domain of the provided images in the current FundusData spatial coordinates. If None, the provided images are assumed to span over the a rectangle of size `self.shape` starting at the origin (0, 0).
 
             After the initial crop (if `crop_pad` is specified), the provided images are resized to the ``domain`` size and cropped to ``self.shape``.
@@ -332,9 +343,9 @@ class FundusData:
             other = copy(self)
 
         class ShapeOpts(TypedDict):
-            crop_pad: Optional[Rect]
+            crop_pad: IntRect | None
             reshape_method: ReshapeMethods
-            target_shape: Tuple[int, int]
+            target_shape: tuple[int, int]
 
         shape_opts = ShapeOpts(
             crop_pad=crop_pad,
@@ -345,7 +356,7 @@ class FundusData:
         def roi_crop(img):
             if domain is None:
                 return img
-            return Rect.from_size(self.shape).crop_pad_image(img, origin=-domain.top_left, copy=False)
+            return IntRect(self.shape).crop_pad_image(img, origin=-domain.top_left, copy=False)
 
         if image is not ...:
             other._image = roi_crop(other.load_fundus_image(image, **shape_opts))
@@ -367,11 +378,11 @@ class FundusData:
             other._macula_center = center
 
         if od_center is not ...:
-            other._od_center = Point.parse(od_center)
+            other._od_center = Point(od_center)
         if od_size is not ...:
-            other._od_size = Point.parse(od_size)
+            other._od_size = Point(od_size)
         if macula_center is not ...:
-            other._macula_center = Point.parse(macula_center)
+            other._macula_center = Point(macula_center)
         if name is not ...:
             other._name = name
         return other
@@ -465,24 +476,26 @@ class FundusData:
         def list_files(folder: PathLike) -> dict[str, Path]:
             return {Path(p).stem: p for p in Path(folder).glob(f"*{most_common_image_ext(folder)}")}
 
-        paths = {
-            modality: list_files(folder)
-            for modality, folder in dict(
-                image=image, roi_mask=roi_mask, vessels=vessels, av=av, od=od, macula=macula
-            ).items()
-            if folder is not ...
+        modalities = {
+            "image": image,
+            "roi_mask": roi_mask,
+            "vessels": vessels,
+            "av": av,
+            "od": od,
+            "macula": macula,
         }
-
+        paths = {modality: list_files(folder) for modality, folder in modalities.items() if folder is not ...}
         common_names = set.intersection(*(set(p.keys()) for p in paths.values()))
+
         for name in common_names:
-            yield cls(**{modality: paths[modality][name] for modality in paths.keys()} | {"name": name})
+            yield cls(name=name, **{modality: paths[modality][name] for modality in paths.keys()})  # type: ignore
 
     def remove_od_from_vessels(self, shrink_factor: float = 0, *, mask_roi: bool = True, inplace=False) -> Self:
         updated_data = {}
         mask = self.od
 
         if shrink_factor > 0:
-            from .utils.safe_import import cv2
+            from glakit.safe_import import cv2
 
             mask = cv2.distanceTransform(mask.astype(np.uint8), cv2.DIST_L2, 5) > shrink_factor * self.od_diameter
         if mask_roi:
@@ -525,9 +538,9 @@ class FundusData:
     def load_fundus_image(
         cls,
         fundus: ImageSource,
-        target_shape: Optional[Tuple[int, int]] = None,
+        target_shape: tuple[int, int] | None = None,
         reshape_method: ReshapeMethods = ReshapeMethod.RAISE,
-        crop_pad: Optional[Rect] = None,
+        crop_pad: IntRect | None = None,
     ) -> npt.NDArray[np.float32]:
         """Load a fundus image from various sources.
         The image is converted to a numpy array of type float32, with channel first (3, H, W) and values in [0, 1].
@@ -538,14 +551,14 @@ class FundusData:
             The fundus image. It must be one of:
             - A path to an image file containing the fundus image.
             - A numpy array (or torch Tensor) of shape (H, W, 3) or (3, H, W) containing the fundus image.
-        target_shape : Optional[Tuple[int, int]], optional
+        target_shape : tuple[int, int] | None, optional
             The target shape of the image, by default None
         reshape_method : ReshapeMethods, optional
             The method to use to resolve shape mismatches between the image and the target shape:
             - "resize": resize the image to the target shape.
             - "crop_pad": crop or pad the image to the target shape.
             - "raise": (by default) raise an error if the shape is different from the target shape.
-        crop_pad : Optional[Rect], optional
+        crop_pad : IntRect | None, optional
             If specified, crop or pad the image to the given rectangle before resizing, by default None.
 
         Returns
@@ -589,7 +602,7 @@ class FundusData:
             match ReshapeMethod.parse(reshape_method):
                 case ReshapeMethod.RESIZE:
                     t = ResizeTranslation((target_shape[0] / fundus_.shape[-2], target_shape[1] / fundus_.shape[-1]))
-                    fundus_ = t.warp(fundus_, channel_last=False, warped_domain=Rect.from_size(target_shape))
+                    fundus_ = t.warp(fundus_, channel_last=False, warped_domain=IntRect(target_shape))
                 case ReshapeMethod.CROP:
                     fundus_ = crop_pad_center(fundus_, target_shape)
                 case ReshapeMethod.RAISE:
@@ -603,10 +616,10 @@ class FundusData:
         cls,
         fundus_mask: ImageSource,
         from_fundus: bool = False,
-        target_shape: Optional[Tuple[int, int]] = None,
+        target_shape: tuple[int, int] | None = None,
         reshape_method: ReshapeMethods = ReshapeMethod.RAISE,
-        crop_pad: Optional[Rect] = None,
-        name: Optional[str] = None,
+        crop_pad: IntRect | None = None,
+        name: str | None = None,
     ) -> npt.NDArray[np.bool_]:
         """Load a fundus mask from various sources.
 
@@ -618,14 +631,14 @@ class FundusData:
             - A numpy array (or torch Tensor) of shape (H, W) containing the fundus mask or of shape (H, W, 3) or (3, H, W) containing the fundus image.
         from_fundus : bool, optional
             If True, compute the fundus mask from the fundus image, by default False.
-        target_shape : Optional[Tuple[int, int]], optional
+        target_shape : tuple[int, int] | None, optional
             The target shape of the image, by default None.
         reshape_method : ReshapeMethods, optional
             The method to use to resolve shape mismatches between the image and the target shape:
             - "resize": resize the image to the target shape.
             - "crop_pad": crop or pad the image to the target shape.
             - "raise": (by default) raise an error if the shape is different from the target shape.
-        crop_pad : Optional[Rect], optional
+        crop_pad : IntRect | None, optional
             If specified, crop or pad the image to the given rectangle before resizing, by default None.
         """
         if from_fundus:
@@ -661,7 +674,7 @@ class FundusData:
                 case ReshapeMethod.RESIZE:
                     shape = mask_.shape[-2:]
                     t = ResizeTranslation((target_shape[0] / shape[-2], target_shape[1] / shape[-1]))
-                    mask_ = t.warp(mask_, channel_last=False, warped_domain=Rect.from_size(target_shape))
+                    mask_ = t.warp(mask_, channel_last=False, warped_domain=IntRect(target_shape))
                 case ReshapeMethod.CROP:
                     mask_ = crop_pad_center(mask_, target_shape)
                 case ReshapeMethod.RAISE:
@@ -674,9 +687,9 @@ class FundusData:
     def load_vessels(
         cls,
         vessels: ImageSource,
-        target_shape: Optional[Tuple[int, int]] = None,
+        target_shape: tuple[int, int] | None = None,
         reshape_method: ReshapeMethods = ReshapeMethod.RAISE,
-        crop_pad: Optional[Rect] = None,
+        crop_pad: IntRect | None = None,
     ) -> npt.NDArray[np.bool_]:
         """Load a vessels segmentation.
 
@@ -686,14 +699,14 @@ class FundusData:
             The vessels segmentation. It must be one of:
             - A path to an image file containing the vessels segmentation.
             - A numpy array (or torch Tensor) of shape (H, W) containing the vessels segmentation.
-        target_shape : Optional[Tuple[int, int]], optional
+        target_shape : tuple[int, int] | None, optional
             The target shape of the image, by default None.
         reshape_method : ReshapeMethods, optional
             The method to use to resolve shape mismatches between the image and the target shape:
             - "resize": resize the image to the target shape.
             - "crop_pad": crop or pad the image to the target shape.
             - "raise": (by default) raise an error if the shape is different from the target shape.
-        crop_pad : Optional[Rect], optional
+        crop_pad : IntRect | None, optional
             If specified, crop or pad the image to the given rectangle before resizing, by default None.
         Returns
         -------
@@ -732,7 +745,7 @@ class FundusData:
             match ReshapeMethod.parse(reshape_method):
                 case ReshapeMethod.RESIZE:
                     t = ResizeTranslation(s=(target_shape[0] / vessels_.shape[0], target_shape[1] / vessels_.shape[1]))
-                    vessels_ = cls.warp_vessels(vessels_, t, dst_domain=Rect.from_size(target_shape))
+                    vessels_ = cls.warp_vessels(vessels_, t, dst_domain=IntRect(target_shape))
                 case ReshapeMethod.CROP:
                     vessels_ = crop_pad_center(vessels_, target_shape)
                 case ReshapeMethod.RAISE:
@@ -745,9 +758,9 @@ class FundusData:
     def load_av(
         cls,
         av: ImageSource,
-        target_shape: Optional[Tuple[int, int]] = None,
+        target_shape: tuple[int, int] | None = None,
         reshape_method: ReshapeMethods = ReshapeMethod.RAISE,
-        crop_pad: Optional[Rect] = None,
+        crop_pad: IntRect | None = None,
         *,
         invert_av: bool = False,
         ensure_valid_av: bool = False,
@@ -763,7 +776,7 @@ class FundusData:
             - A numpy array (or torch Tensor) of shape (H, W, 3) of such image.
             - A numpy array of shape (H, W) containing the arteries and veins map using the `AVLabel` convention.
 
-        target_shape : Tuple[int, int], optional
+        target_shape : tuple[int, int], optional
             The target shape of the image, by default None.
 
         reshape_method : ShapeResolve, optional
@@ -772,7 +785,7 @@ class FundusData:
             - "crop_pad": crop or pad the image to the target shape.
             - "raise": (by default) raise an error if the shape is different from the target shape.
 
-        crop_pad : Optional[Rect], optional
+        crop_pad : IntRect | None, optional
             If specified, crop or pad the image to the given rectangle before resizing, by default None.
 
         invert_av : bool, optional
@@ -848,7 +861,7 @@ class FundusData:
             match ReshapeMethod.parse(reshape_method):
                 case ReshapeMethod.RESIZE:
                     t = ResizeTranslation(s=(target_shape[0] / av_.shape[0], target_shape[1] / av_.shape[1]))
-                    av_ = cls.warp_vessels(av_, t, dst_domain=Rect.from_size(target_shape))
+                    av_ = cls.warp_vessels(av_, t, dst_domain=IntRect(target_shape))
                 case ReshapeMethod.CROP:
                     av_ = crop_pad_center(av_, target_shape)
                 case ReshapeMethod.RAISE:
@@ -863,33 +876,33 @@ class FundusData:
     def load_od_macula(
         cls,
         seg: ImageSource,
-        target_shape: Optional[Tuple[int, int]] = None,
+        target_shape: tuple[int, int] | None = None,
         reshape_method: ReshapeMethods = ReshapeMethod.RAISE,
-        crop_pad: Optional[Rect] = None,
+        crop_pad: IntRect | None = None,
         *,
         fit_ellipse: Literal[False] = False,
-    ) -> Tuple[npt.NDArray[np.bool_], Point]: ...
+    ) -> tuple[npt.NDArray[np.bool_], Point]: ...
     @overload
     @classmethod
     def load_od_macula(
         cls,
         seg: ImageSource,
-        target_shape: Optional[Tuple[int, int]] = None,
+        target_shape: tuple[int, int] | None = None,
         reshape_method: ReshapeMethods = ReshapeMethod.RAISE,
-        crop_pad: Optional[Rect] = None,
+        crop_pad: IntRect | None = None,
         *,
         fit_ellipse: Literal[True],
-    ) -> Tuple[npt.NDArray[np.bool_], Point, Point]: ...
+    ) -> tuple[npt.NDArray[np.bool_], Point, Point]: ...
     @classmethod
     def load_od_macula(
         cls,
         seg: ImageSource,
-        target_shape: Optional[Tuple[int, int]] = None,
+        target_shape: tuple[int, int] | None = None,
         reshape_method: ReshapeMethods = ReshapeMethod.RAISE,
-        crop_pad: Optional[Rect] = None,
+        crop_pad: IntRect | None = None,
         *,
         fit_ellipse: bool = False,
-    ) -> Tuple[npt.NDArray[np.bool_], Point] | Tuple[npt.NDArray[np.bool_], Point, Point]:
+    ) -> tuple[npt.NDArray[np.bool_], Point] | tuple[npt.NDArray[np.bool_], Point, Point]:
         """Load an optic disc or macula segmentation.
         Parameters
         ----------
@@ -897,14 +910,14 @@ class FundusData:
             The optic disc or macula segmentation. It must be one of:
             - A path to an image file containing the segmentation.
             - A numpy array (or torch Tensor) of shape (H, W) containing the segmentation.
-        target_shape : Optional[Tuple[int, int]], optional
+        target_shape : tuple[int, int] | None, optional
             The target shape of the image, by default None.
         reshape_method : ReshapeMethods, optional
             The method to use to resolve shape mismatches between the image and the target shape:
             - "resize": resize the image to the target shape.
             - "crop_pad": crop or pad the image to the target shape.
             - "raise": (by default) raise an error if the shape is different from the target shape.
-        crop_pad : Optional[Rect], optional
+        crop_pad : IntRect | None, optional
             If specified, crop or pad the image to the given rectangle before resizing, by default None.
         fit_ellipse : bool, optional
             If True, fit an ellipse to the optic disc segmentation and return its size as well.
@@ -998,7 +1011,7 @@ class FundusData:
     #    === PROPERTY ACCESSORS ===
     ####################################################################################################################
     @property
-    def shape(self) -> Tuple[int, int]:
+    def shape(self) -> tuple[int, int]:
         return self._shape  # type: ignore
 
     @property
@@ -1141,7 +1154,7 @@ class FundusData:
         return self._od_center is not None
 
     @property
-    def od_center(self) -> Optional[Point]:
+    def od_center(self) -> Point | None:
         """The center of the optic disc or None if the optic disc is not visible in this fundus.
 
         Raises
@@ -1158,19 +1171,19 @@ class FundusData:
 
     def od_region(
         self,
-        outer_radius: Optional[float] = None,
-        inner_radius: Optional[float] = None,
+        outer_radius: float | None = None,
+        inner_radius: float | None = None,
         *,
         multiply_by_od_diameter: bool = True,
         offset_by_od_radius: bool = True,
-        mask_roi: Optional[bool] = None,
+        mask_roi: bool | None = None,
         exclude_od: bool = True,
     ) -> npt.NDArray[np.bool_]:
         """Generate the mask of a region between an inner circle and an outer circle centered on the optic disc.
 
         Parameters
         ----------
-        outer_radius : Optional[float], optional
+        outer_radius : float | None, optional
             Radius of the outer circle of the region.
 
         inner_radius : float, optional
@@ -1259,7 +1272,7 @@ class FundusData:
         AttributeError
             If the optic disc segmentation was not provided.
         """
-        return -1 if self._od_size is None else self._od_size.max
+        return -1 if self._od_size is None else self._od_size.max()
 
     @property
     def has_macula(self) -> bool:
@@ -1283,7 +1296,7 @@ class FundusData:
         return self._macula_center is not None
 
     @property
-    def macula_center(self) -> Optional[Point]:
+    def macula_center(self) -> Point | None:
         """The center of the macula or None if the macula is not visible in this fundus.
 
         Raises
@@ -1298,7 +1311,7 @@ class FundusData:
                 _, self._macula_center = self.load_od_macula(self._macula, self.shape)
         return None if self._macula_center.is_nan() else self._macula_center
 
-    def inferred_macula_center(self) -> Optional[Point]:
+    def inferred_macula_center(self) -> Point | None:
         """The center of the macula or the center of the fundus if the optic disc is not visible."""
         if self._macula_center is not None and not self._macula_center.is_nan():
             return self._macula_center
@@ -1347,11 +1360,11 @@ class FundusData:
     ####################################################################################################################
     def write_image(
         self,
-        image: Optional[PathLike] = None,
-        od: Optional[PathLike] = None,
-        macula: Optional[PathLike] = None,
-        vessels: Optional[PathLike] = None,
-        av: Optional[PathLike] = None,
+        image: PathLike | None = None,
+        od: PathLike | None = None,
+        macula: PathLike | None = None,
+        vessels: PathLike | None = None,
+        av: PathLike | None = None,
         *,
         on_exists: Literal["raise", "warn", "skip", "overwrite"] = "warn",
     ) -> None:
@@ -1432,8 +1445,8 @@ class FundusData:
             labels[od] = 10
 
         if macula and self._macula is not None:
-            macula = self._macula & ~self.vessels if vessels_on_top else self._macula
-            labels[macula] = 11
+            macula_ = self._macula & ~self.vessels if vessels_on_top else self._macula
+            labels[macula_] = 11
 
         view.add_label(labels, "AnatomicalData", opacity=labels_opacity, colormap=COLORS)
         return view
@@ -1447,57 +1460,55 @@ class FundusData:
     def transform(
         self,
         transform: Transform,
-        src_top_left: Point | tuple[int, int] = (0, 0),
-        dst_domain: Rect | Literal["full", "same"] = "full",
-    ) -> tuple[Self, Rect]:
+        src_top_left: IntPointLike = (0, 0),
+        dst_domain: IntRectLike | Literal["full", "same"] = "full",
+    ) -> tuple[Self, IntRect]:
         """Apply a geometric transformation to the fundus image and the vessels segmentation."""
-        other = copy(self)
+        out = copy(self)
         dst_domain = transform.warped_domain(self.shape, src_top_left, dst_domain)
-        other._shape = dst_domain.shape
+        out._shape = dst_domain.to_shape()
 
         if self._image is not None:
-            other._image, _ = transform.warp(self._image, src_top_left, dst_domain, channel_last=False)
-            other._image = np.clip(other._image, 0, 1)
+            out._image, _ = transform.warp(self._image, src_top_left, dst_domain, channel_last=False)
+            out._image = np.clip(out._image, 0, 1)
         if self._roi_mask is not None:
-            other._roi_mask, _ = transform.warp(self._roi_mask, src_top_left, dst_domain)
+            out._roi_mask, _ = transform.warp(self._roi_mask, src_top_left, dst_domain)
         if self._roi_specs is not None:
-            other._roi_specs = self._roi_specs.transform(transform, src_top_left, dst_domain)
+            out._roi_specs = self._roi_specs.transform(transform, src_top_left, dst_domain)
         if self._vessels is not None:
-            other._vessels, _ = transform.warp(self._vessels, src_top_left, dst_domain)
+            out._vessels, _ = transform.warp(self._vessels, src_top_left, dst_domain)
         if self._av is not None:
-            other._av = self.warp_vessels(self._av, transform, src_top_left, dst_domain)
+            out._av = self.warp_vessels(self._av, transform, src_top_left, dst_domain)
 
         if self._od is not None:
-            other._od, _ = transform.warp(self._od, src_top_left, dst_domain)
+            out._od, _ = transform.warp(self._od, src_top_left, dst_domain)
         if self._macula is not None:
-            other._macula, _ = transform.warp(self._macula, src_top_left, dst_domain)
+            out._macula, _ = transform.warp(self._macula, src_top_left, dst_domain)
         if self._od_center not in (None, ABSENT):
-            other._od_center = Point.parse(transform.transform(self._od_center + src_top_left)[0]) - dst_domain.top_left
+            out._od_center = Point(transform.transform(self._od_center + src_top_left)[0]) - dst_domain.top_left
         if self._macula_center not in (None, ABSENT):
-            other._macula_center = (
-                Point.parse(transform.transform(self._macula_center + src_top_left)[0]) - dst_domain.top_left
-            )
+            out._macula_center = Point(transform.transform(self._macula_center + src_top_left)[0]) - dst_domain.top_left
 
         if not transform.is_identity():
             if isinstance(transform, AffineTransform):
                 s = transform.scaling
-                if self._od_size not in (None, ABSENT):
-                    other._od_size = other._od_size * s
-                if other._scale is not None:
-                    other._scale = other._scale * s
+                if out._od_size not in (None, ABSENT):
+                    out._od_size = out._od_size * s
+                if out._scale is not None:
+                    out._scale = out._scale * s
             else:
-                other._od_size = None
-                other._scale = None
+                out._od_size = None
+                out._scale = None
 
-        return other, dst_domain
+        return out, dst_domain
 
     @classmethod
     def warp_vessels[DTYPE: np.uint8 | np.bool_](
         cls,
         av: npt.NDArray[DTYPE],
         transform: Transform,
-        src_top_left: Point | tuple[int, int] = (0, 0),
-        dst_domain: Rect | Literal["full", "same"] = "full",
+        src_top_left: IntPointLike = (0, 0),
+        dst_domain: IntRectLike | Literal["full", "same"] = "full",
     ) -> npt.NDArray[DTYPE]:
         if av.dtype != np.bool_:
             art = np.isin(av, [AVLabel.ART, AVLabel.BOTH]).astype(np.float32)
@@ -1538,12 +1549,12 @@ class FundusData:
         h, w = self.shape
         return self.transform(AffineTransform.rotate(theta=angle, center=(h / 2, w / 2)), dst_domain="same")[0]
 
-    def resize(self, size: float | int | Tuple[int, int]) -> Self:
+    def resize(self, size: float | tuple[int, int]) -> Self:
         """Rescale the fundus image and the vessels segmentation to a given size.
 
         Parameters
         ----------
-        size : float | int | Tuple[int, int]
+        size : float | int | tuple[int, int]
             The size to which to rescale the image. If a single value is provided, the image is rescaled to that value.
             If a tuple of two values is provided, the image is rescaled to that size.
 
@@ -1559,20 +1570,20 @@ class FundusData:
             shape = (round(size * ratio), size)
         elif isinstance(size, float):
             shape = self.shape
-            shape = int(round(shape[0] * size)), int(round(shape[1] * size))
+            shape = (round(shape[0] * size), round(shape[1] * size))
         else:
-            raise
+            raise TypeError(f"Invalid size type: {type(size)}. Must be int, float or tuple[int, int].")
 
         s = Point(shape[0] / self.shape[0], shape[1] / self.shape[1])
 
-        return self.transform(ResizeTranslation.resize(s=s), dst_domain=Rect.from_size(shape))[0]
+        return self.transform(ResizeTranslation.resize(s=s), dst_domain=IntRect(shape))[0]
 
-    def crop(self, roi: Rect) -> Self:
+    def crop(self, roi: IntRect) -> Self:
         """Crop the fundus image and the vessels segmentation to a given rectangle.
 
         Parameters
         ----------
-        rect : Rect
+        rect : IntRect
             The rectangle to which to crop the image.
 
         Returns
@@ -1605,12 +1616,12 @@ class FundusData:
             updated_data["_macula_center"] = self._macula_center - roi.top_left
         return self.__class__(**updated_data, name=self._name, immutable=self._immutable)
 
-    def uncrop(self, roi: Rect, dst_shape: tuple[int, int]) -> Self:
+    def uncrop(self, roi: IntRect, dst_shape: tuple[int, int]) -> Self:
         """Uncrop the fundus image and the vessels segmentation from a given rectangle to a given shape.
 
         Parameters
         ----------
-        roi : Rect
+        roi : IntRect
             The rectangle from which to uncrop the image.
         dst_shape : tuple[int, int]
             The shape to which to uncrop the image.
@@ -1622,7 +1633,7 @@ class FundusData:
         """
 
         def uncrop_roi(array: npt.NDArray) -> npt.NDArray:
-            return Rect.from_size(dst_shape).crop_pad_image(array, origin=-roi.top_right, copy=False)
+            return IntRect(dst_shape).crop_pad_image(array, origin=-roi.top_right, copy=False)
 
         updated_data = {}
         if self._image is not None:
@@ -1648,10 +1659,12 @@ class FundusData:
     @overload
     def crop_to_roi(self, *, pad: float = 0.01, ensure_square=True, return_roi: Literal[False] = False) -> Self: ...
     @overload
-    def crop_to_roi(self, *, pad: float = 0.01, ensure_square=True, return_roi: Literal[True]) -> Tuple[Self, Rect]: ...
+    def crop_to_roi(
+        self, *, pad: float = 0.01, ensure_square=True, return_roi: Literal[True]
+    ) -> tuple[Self, IntRect]: ...
     def crop_to_roi(
         self, *, pad: float = 0.01, ensure_square=True, return_roi: bool = False
-    ) -> Self | Tuple[Self, Rect]:
+    ) -> Self | tuple[Self, IntRect]:
         """Crop all data to the bounding box of the ROI mask.
 
         Parameters
@@ -1669,7 +1682,7 @@ class FundusData:
         except AttributeError:
             raise ValueError("Cannot crop to ROI: no ROI mask available.") from None
 
-        r = roi_specs.to_rect(ensure_square=ensure_square, pad=pad).to_int()
+        r = roi_specs.to_rect(ensure_square=ensure_square, pad=pad)
         fundus = self.crop(r)
         return (fundus, r) if return_roi else fundus
 
@@ -1738,14 +1751,14 @@ class FundusROISpecs:
 
         return cls(center, radius, top, bottom)
 
-    def to_mask(self, shape: Tuple[int, int], disk_only: bool = False) -> Bool2DArray:
+    def to_mask(self, shape: tuple[int, int], disk_only: bool = False) -> Bool2DArray:
         """Convert the ROISpecs to a binary mask of the given shape."""
         from skimage.morphology import disk
 
         x0 = int(np.floor(self.center.x - self.radius))
         y0 = int(np.floor(self.center.y - self.radius))
         disk_mask: Bool2DArray = disk(self.radius, dtype=np.bool_)  # type: ignore
-        mask = Rect.from_size(shape).crop_pad_image(disk_mask, origin=(-y0, -x0), copy=False)
+        mask = IntRect(shape).crop_pad_image(disk_mask, origin=(-y0, -x0), copy=False)
 
         if not disk_only:
             if self.top is not None:
@@ -1754,14 +1767,14 @@ class FundusROISpecs:
                 mask[self.bottom :] = False
         return mask  # type: ignore
 
-    def to_rect(self, ensure_square: bool = False, pad: float = 0) -> Rect:
-        """Convert the ROISpecs to a Rect."""
-        r = Rect.from_center(self.center, (self.radius * 2, self.radius * 2))
+    def to_rect(self, ensure_square: bool = False, pad: float = 0) -> IntRect:
+        """Convert the ROISpecs to a IntRect."""
+        r = Rect.from_center(self.center, (self.radius * 2, self.radius * 2)).as_outer_int()
 
         if not ensure_square:
             top = self.top if self.top is not None else r.top
             bottom = self.bottom if self.bottom is not None else r.bottom
-            r = Rect.from_points(top, r.left, bottom, r.right)
+            r = IntRect((top, r.left), (bottom, r.right))
 
         if pad:
             r = r.pad(int(pad * r.w))
@@ -1774,10 +1787,10 @@ class FundusROISpecs:
         return self.__class__(self.center, self.radius - px, top, bottom)
 
     @overload
-    def is_inside(self, point: Point | tuple[int, int]) -> bool: ...
+    def is_inside(self, point: PointLikeStrict) -> bool: ...
     @overload
-    def is_inside(self, point: PointArrayLike) -> Bool1DArray: ...
-    def is_inside(self, point: Point | tuple[int, int] | PointArrayLike) -> bool | Bool1DArray:
+    def is_inside(self, point: PointArrayLikeStrict) -> Bool1DArray: ...
+    def is_inside(self, point: PointArrayLike) -> bool | Bool1DArray:
         """Check if a point or an array of points is inside the ROI."""
         is_point = isinstance(point, Point) or (isinstance(point, tuple) and len(point) == 2)
         points = as_points(point)
@@ -1791,14 +1804,14 @@ class FundusROISpecs:
     def transform(
         self,
         transform: Transform | None = None,
-        src_top_left: Point | tuple[int, int] = (0, 0),
-        dst_domain: Rect | None = None,
+        src_top_left: IntPointLike = (0, 0),
+        dst_domain: IntRect | None = None,
     ) -> Self | None:
         """Apply a geometric transformation to the ROISpecs.
-        Returns None if the ROI doesn't follow the standard circular shape with possible crop bands on the top and bottom."""
-        dt = Point.parse(src_top_left)
+        Returns None if the ROI doesn't follow the standard circular shape with possible crop bands on the top and bottom."""  # noqa: E501
+        dt = as_int_point(src_top_left)
         if dst_domain is not None:
-            dt -= dst_domain.top_left
+            dt = dt - dst_domain.top_left
 
         if transform is None or transform.is_identity():
             top = int(np.floor(self.top + dt.y)) if self.top is not None else None
@@ -1809,23 +1822,23 @@ class FundusROISpecs:
         if isinstance(transform, AffineTransform):
             if (t := transform.as_translation()) is not None:
                 # If transform is a translation
-                t.t += dt
-                center = Point(*t.transform(self.center)[0])
+                t.t = t.t + dt
+                center = t(self.center)
                 top = int(np.floor(self.top + dt.y)) if self.top is not None else None
                 bottom = int(np.ceil(self.bottom + dt.y)) if self.bottom is not None else None
                 return self.__class__(center, self.radius, top, bottom)
             if (t := transform.as_resize_translation()) is not None and np.isclose(abs(t.s[0]), abs(t.s[1])):
                 # If transform is a form of isotropic scaling + translation
-                t.t += dt
-                center = Point(*t.transform(self.center)[0])
+                t.t = t.t + dt
+                center = t(self.center)
                 radius = self.radius * abs(t.s[0])
                 top = int(np.floor(t.s[0] * self.top + t.t[0])) if self.top is not None else None
                 bottom = int(np.ceil(t.s[0] * self.bottom + t.t[0])) if self.bottom is not None else None
                 return self.__class__(center, radius, top, bottom)
             if self.top is None and self.bottom is None and (t := transform.as_similarity_transform()) is not None:
                 # If transform is a Similarity transform (combination of rotation, isotropic scaling and translation) we can keep the circular shape of the ROI
-                t.t += dt
-                center = Point(*t.transform(self.center)[0])
+                t.t = t.t + dt
+                center = t(self.center)
                 radius = self.radius * t.s
                 return self.__class__(center, radius, None, None)
         return None

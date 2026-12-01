@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 from functools import reduce
 from types import EllipsisType
-from typing import Iterable, List, Literal, NamedTuple, Optional, TypeGuard, overload, TYPE_CHECKING
+from typing import TYPE_CHECKING, Iterable, List, Literal, NamedTuple, Optional, TypeGuard, overload
 
 import numpy as np
 

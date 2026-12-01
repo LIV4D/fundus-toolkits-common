@@ -180,20 +180,21 @@ class PrePostProcessing(NamedTuple):
 
 ########################################################################################################################
 def basic_fundus_pre_postprocessing(
-    standard_resolution: Optional[int] = 1024,
+    standard_resolution: int | None = 1024,
     normalize_mean: tuple[float, float, float] | bool = False,
     normalize_std: tuple[float, float, float] | bool = False,
     *,
-    model_name: Optional[str] = None,
-    segmented_structure_name: Optional[str] = None,
+    model_name: str | None = None,
+    segmented_structure_name: str | None = None,
     output_channels: bool | Sequence[str] = True,
     rgb_to_bgr: bool = False,
     pad: int = 0,
-    pad_to_multiple: Optional[int] = None,
+    pad_to_multiple: int | None = None,
     ensure_square: bool = False,
     auto_resize: Literal["exact", "approx", "warn"] = "approx",
     resize_with_PIL: bool = False,
-    final_activation: Optional[Literal["softmax", "sigmoid"]] = None,  # noqa: F821
+    final_activation: Literal["softmax", "sigmoid"] | None = None,
+    dtype: torch.dtype | None = None,
 ) -> PrePostProcessing:
     """Create a basic pre/post-processing pipeline for fundus images.
 
@@ -249,13 +250,15 @@ def basic_fundus_pre_postprocessing(
         normalize_mean_std = (mean, std)
 
     def preprocess(
-        fundus: torch.Tensor, device: Optional[DeviceLikeType] = None
+        fundus: torch.Tensor, device: DeviceLikeType | None = None
     ) -> tuple[tuple[torch.Tensor], dict[str, Any]]:
         x = fundus
 
         # --- Preprocess torch tensor ---
         if x.dtype == torch.uint8:
             x = x.float() / 255.0
+        if dtype is not None:
+            x = x.to(dtype)
         if x.ndim == 3:
             x = x.unsqueeze(0)
         elif x.ndim != 4:
@@ -280,19 +283,19 @@ def basic_fundus_pre_postprocessing(
                     import numpy as np
                     from PIL import Image
 
-                    out_shape = (int(round(x.shape[-1] * f)), int(round(x.shape[-2] * f)))
+                    out_shape = (round(x.shape[-1] * f), round(x.shape[-2] * f))
 
                     def resize_with_pil(img: torch.Tensor) -> torch.Tensor:
-                        img = img.permute(1, 2, 0).numpy(force=True)  # (C, H, W) -> (H, W, C)
-                        img = Image.fromarray((img * 255).astype(np.uint8), mode="RGB")
-                        img = img.resize(out_shape)
-                        img = torch.from_numpy(np.array(img).astype(np.float32) / 255.0)
+                        img_ = img.permute(1, 2, 0).numpy(force=True)  # (C, H, W) -> (H, W, C)
+                        img_ = Image.fromarray((img_ * 255).astype(np.uint8), mode="RGB")
+                        img_ = img_.resize(out_shape)
+                        img = torch.from_numpy(np.array(img_).astype(np.float32) / 255.0)
                         return img.permute(2, 0, 1).to(x.device)  # (H, W, C) -> (C, H, W)
 
                     x = torch.stack([resize_with_pil(img) for img in x])
                 else:
                     x = torch.nn.functional.interpolate(
-                        x, size=(int(round(x.shape[-2] * f)), int(round(x.shape[-1] * f))), mode="bilinear"
+                        x, size=(round(x.shape[-2] * f), round(x.shape[-1] * f)), mode="bilinear"
                     )
 
                 preprocessing_info["scale_factor"] = f

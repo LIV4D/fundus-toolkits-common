@@ -4,21 +4,19 @@ import typing
 import warnings
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, Optional, Tuple, TypeVar, overload
+from typing import TYPE_CHECKING, Literal, Tuple, TypeVar, overload
 
 import numpy as np
 import numpy.typing as npt
-
-from .color import parse_color
-from .geometric import ABSENT, Point
-from .safe_import import import_cv2
-from .typing import is_torch_tensor
+from glakit.color import RGB
+from glakit.geometry import ABSENT, Point
+from glakit.safe_import import import_cv2
+from glakit.typing import is_torch_tensor
 
 if TYPE_CHECKING:
     import torch
-
-    from .color import ColorSpec
-    from .typing import PathLike, TensorOrArray
+    from glakit.color import ColorLike
+    from glakit.typing import PathLike, TensorOrArray
 
 
 ########################################################################################################################
@@ -29,8 +27,8 @@ def read_image(
     path: PathLike,
     *,
     binarize: Literal[True],
-    resize: Optional[Tuple[int, int]] = None,
-    crop_pad: Optional[Tuple[int, int]] = None,
+    resize: Tuple[int, int] | None = None,
+    crop_pad: Tuple[int, int] | None = None,
     cast_to_float: bool = True,
     keep_alpha: bool = False,
 ) -> npt.NDArray[np.bool_]: ...
@@ -39,8 +37,8 @@ def read_image(
     path: PathLike,
     *,
     binarize: Literal[False] = False,
-    resize: Optional[Tuple[int, int]] = None,
-    crop_pad: Optional[Tuple[int, int]] = None,
+    resize: Tuple[int, int] | None = None,
+    crop_pad: Tuple[int, int] | None = None,
     cast_to_float: Literal[True] = True,
     keep_alpha: bool = False,
 ) -> npt.NDArray[np.float32]: ...
@@ -49,8 +47,8 @@ def read_image(
     path: PathLike,
     *,
     binarize: Literal[False] = False,
-    resize: Optional[Tuple[int, int]] = None,
-    crop_pad: Optional[Tuple[int, int]] = None,
+    resize: Tuple[int, int] | None = None,
+    crop_pad: Tuple[int, int] | None = None,
     cast_to_float: Literal[False],
     keep_alpha: bool = False,
 ) -> npt.NDArray[np.uint8]: ...
@@ -58,11 +56,11 @@ def read_image(
     path: PathLike,
     *,
     binarize: bool = False,
-    resize: Optional[Tuple[int, int]] = None,
-    crop_pad: Optional[Tuple[int, int]] = None,
+    resize: Tuple[int, int] | None = None,
+    crop_pad: Tuple[int, int] | None = None,
     cast_to_float: bool = True,
     keep_alpha: bool = False,
-) -> npt.NDArray[np.float32 | np.bool_ | np.uint8]:
+) -> npt.NDArray:
     """Read an image from a file and convert it to a numpy array.
     The image is returned with channels first (C, H, W) if it has multiple channels.
 
@@ -106,20 +104,20 @@ def read_image(
         Otherwise, the image is a uint8 array (dtype: uint8).
     """
     from .image import resize as resize_image
-    from .safe_import import is_cv2_available
 
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", message=".*grfmt_tiff.*")
 
-        if is_cv2_available():
-            from .safe_import import cv2
+        try:
+            import cv2
 
             img = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
             if img is None:
                 raise ValueError(f"Could not load image from {path}")
             if img.ndim == 3:
                 img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
-        else:
+            img = np.asarray(img, dtype=np.uint8)
+        except ImportError:
             from PIL import Image
 
             img = Image.open(path)
@@ -149,10 +147,10 @@ def read_image(
 
 def read_label_image(
     path: PathLike,
-    labels: Mapping[int, ColorSpec] | Sequence[Optional[ColorSpec]],
+    labels: Mapping[int, ColorLike] | Sequence[ColorLike | None],
     *,
-    resize: Optional[Tuple[int, int]] = None,
-    crop_pad: Optional[Tuple[int, int]] = None,
+    resize: Tuple[int, int] | None = None,
+    crop_pad: Tuple[int, int] | None = None,
 ) -> npt.NDArray[np.uint8]:
     img = read_image(path, binarize=False, resize=resize, crop_pad=crop_pad, cast_to_float=False)
     return rgb_map_to_label(img, labels)
@@ -187,7 +185,7 @@ def write_image(
     img: torch.Tensor | npt.NDArray,
     path: PathLike,
     *,
-    default_filename: Optional[str] = None,
+    default_filename: str | None = None,
     on_exists: Literal["raise", "warn", "skip", "overwrite"] = "raise",
 ) -> None:
     """Write an image to a file.
@@ -199,7 +197,7 @@ def write_image(
     path : PathLike
         The path to the output image file.
 
-    default_filename : Optional[str], optional
+    default_filename : str | None, optional
         If the path is a directory, the image will be saved to this filename in the directory.
         If None and the path is a directory, an error will be raised.
 
@@ -212,24 +210,25 @@ def write_image(
         - "skip": do nothing.
         - "overwrite": overwrite the existing file.
     """
-    from .safe_import import is_cv2_available
-
     # -- Convert image to uint8 numpy array --
     if is_torch_tensor(img):
-        img = img.numpy(force=True)
-    img = typing.cast(npt.NDArray, img)
+        img_ = img.numpy(force=True)
+    elif isinstance(img, np.ndarray):
+        img_ = img
+    else:
+        raise ValueError(f"Unsupported image type: {type(img)}")
 
-    if img.ndim == 3 and img.shape[2] not in {1, 3, 4} and img.shape[0] in {1, 3, 4}:
-        img = np.transpose(img, (1, 2, 0))  # CHW to HWC
-    if np.issubdtype(img.dtype, np.floating):
-        min_val, max_val = img.min(), img.max()
+    if img_.ndim == 3 and img_.shape[2] not in {1, 3, 4} and img_.shape[0] in {1, 3, 4}:
+        img_ = np.transpose(img_, (1, 2, 0))  # CHW to HWC
+    if np.issubdtype(img_.dtype, np.floating):
+        min_val, max_val = img_.min(), img_.max()
         if min_val < 0.0:
-            img = (img - min_val) / (max_val - min_val)
+            img_ = (img_ - min_val) / (max_val - min_val)
         elif max_val > 1.0:
-            img = img / max_val
-    if np.issubdtype(img.dtype, np.floating) or img.dtype == np.bool_:
-        img = img * 255
-    img = img.astype(np.uint8)
+            img_ = img_ / max_val
+    if np.issubdtype(img_.dtype, np.floating) or img_.dtype == np.bool_:
+        img_ = img_ * 255
+    img_ = img_.astype(np.uint8)
 
     # -- Ensure path exist --
     path = Path(path)
@@ -255,17 +254,17 @@ def write_image(
     path.parent.mkdir(parents=True, exist_ok=True)
 
     # -- Save image --
-    if is_cv2_available():
-        from .safe_import import cv2
+    try:
+        import cv2
 
-        if img.ndim == 3:
-            img = cv2.cvtColor(img, cv2.COLOR_RGB2BGR)
+        if img_.ndim == 3:
+            img_ = cv2.cvtColor(img_, cv2.COLOR_RGB2BGR)
 
-        cv2.imwrite(str(path), img)
-    else:
+        cv2.imwrite(str(path), img_)
+    except ImportError:
         from PIL import Image
 
-        Image.fromarray(img).save(path)
+        Image.fromarray(img_).save(path)
 
 
 ########################################################################################################################
@@ -273,7 +272,7 @@ def write_image(
 ########################################################################################################################
 def rgb_map_to_label(
     img: npt.NDArray[np.uint8],
-    labels: npt.NDArray[np.uint8] | Mapping[int, ColorSpec] | Sequence[Optional[ColorSpec]],
+    labels: npt.NDArray[np.uint8] | Mapping[int, ColorLike] | Sequence[ColorLike | None],
 ) -> npt.NDArray[np.uint8]:
     """Convert a RGB image to a label map.
     Parameters
@@ -281,7 +280,7 @@ def rgb_map_to_label(
     img : npt.NDArray[np.uint8]
         The RGB image(s) as a [..., H, W] array.
 
-    labels : npt.NDArray[np.uint8] | Mapping[int, ColorSpec] | Sequence[Optional[ColorSpec]]
+    labels : npt.NDArray[np.uint8] | Mapping[int, ColorLike] | Sequence[ColorLike | None]
         The colors corresponding to each label as:
         - a (N, 3) array of RGB colors (dtype: uint8);
         - a mapping from label to color specification (string, RGB tuple or array);
@@ -298,7 +297,7 @@ def rgb_map_to_label(
         labels_mapping = []
         for label, color in labels.items():
             if color is not None:
-                colors.append(parse_color(color))
+                colors.append(RGB(color))
                 labels_mapping.append(label)
         labels_mapping = np.array(labels_mapping, dtype=np.uint8)
         colors = np.array(colors, dtype=np.uint8)
@@ -307,7 +306,7 @@ def rgb_map_to_label(
         labels_mapping = []
         for i, label in enumerate(labels):
             if label is not None:
-                colors.append(parse_color(label))
+                colors.append(RGB(label))
                 labels_mapping.append(i)
         labels_mapping = np.array(labels_mapping, dtype=np.uint8)
         colors = np.array(colors, dtype=np.uint8)
@@ -327,20 +326,20 @@ def rgb_map_to_label(
 
 def label_map_to_rgb(
     label_map: npt.NDArray[np.integer],
-    colors: npt.NDArray[np.uint8] | Mapping[int, ColorSpec] | Sequence[Optional[ColorSpec]],
-    background_image: Optional[npt.NDArray[np.uint8]] = None,
+    colors: npt.NDArray[np.uint8] | Mapping[int, ColorLike] | Sequence[ColorLike | None],
+    background_image: npt.NDArray[np.uint8] | None = None,
 ):
     """Convert a label map to a RGB image.
     Parameters
     ----------
     label_map : npt.NDArray[np.integer]
         The label map as a [..., H, W] array (dtype: integer).
-    colors : npt.NDArray[np.uint8] | Mapping[int, ColorSpec] | Sequence[Optional[ColorSpec]]
+    colors : npt.NDArray[np.uint8] | Mapping[int, ColorLike] | Sequence[ColorLike | None]
         The colors corresponding to each label as:
         - a (N, 3) array of RGB colors (dtype: uint8);
         - a mapping from label to color specification (string, RGB tuple or array);
         - a sequence of color specifications (string, RGB tuple or array), where the index in the sequence is the label.
-    background_image : Optional[npt.NDArray[np.uint8]], optional
+    background_image : npt.NDArray[np.uint8] | None, optional
         If provided, the label colors will be drawn on top of this image.
         Its shape must be (3, H, W) or (..., 3, H, W) and its dtype uint8.
         If None, the background will be black.
@@ -377,10 +376,10 @@ def label_map_to_rgb(
     elif isinstance(colors, Sequence):
         for i, color in enumerate(colors):
             if color is not None:
-                colors_dict[i] = parse_color(color)
+                colors_dict[i] = RGB(color)
     elif isinstance(colors, Mapping):
         for label, color in colors.items():
-            colors_dict[label] = parse_color(color)
+            colors_dict[label] = RGB(color)
     else:
         raise ValueError(f"Invalid colors type: {type(colors)}")
 
@@ -407,9 +406,7 @@ def smooth_labels(image: npt.NDArray[np.uint8], std: float) -> npt.NDArray[np.ui
     npt.NDArray[np.uint8]
         The smoothed image.
     """
-    from .safe_import import import_cv2
-
-    cv2 = import_cv2()
+    cv2 = import_cv2("fundus_toolkits")
     labels = np.unique(image)
     if len(labels) == 1:
         return image
@@ -548,7 +545,9 @@ def crop_pad(
 T = TypeVar("T", bound=npt.NDArray[np.float32 | np.uint8 | np.bool_])
 
 
-def rotate(image: T, angle: float, interpolation: Optional[bool] = None) -> T:
+def rotate[DTYPE: np.float32 | np.uint8 | np.bool_](
+    image: npt.NDArray[DTYPE], angle: float, interpolation: bool | None = None
+) -> npt.NDArray[DTYPE]:
     """Rotate an image by a given angle.
 
     Parameters
@@ -557,7 +556,7 @@ def rotate(image: T, angle: float, interpolation: Optional[bool] = None) -> T:
         The image to rotate as a [H, W] or [C, H, W] array.
     angle : float
         The angle by which to rotate the image in degrees.
-    interpolation : Optional[bool], optional
+    interpolation : bool | None, optional
         Wether to use interpolation or not:
         - if False, the image is rotated using the nearest neighbor interpolation;
         - if True, the image is rotated using the linear interpolation;
@@ -568,8 +567,6 @@ def rotate(image: T, angle: float, interpolation: Optional[bool] = None) -> T:
     -------
         npt.NDArray: Rotated image.
     """
-    from .safe_import import import_cv2
-
     cv2 = import_cv2()
 
     if interpolation is None:
@@ -591,7 +588,7 @@ def rotate(image: T, angle: float, interpolation: Optional[bool] = None) -> T:
         cv2_image = cv2_image.transpose((1, 2, 0))  # CHW to HWC
 
     M = cv2.getRotationMatrix2D((image.shape[1] // 2, image.shape[0] // 2), angle, 1)
-    cv2_image = cv2.warpAffine(cv2_image, M, (image.shape[1], image.shape[0]), flags=interpol_mode)
+    cv2_image = cv2.warpAffine(cv2_image, M, (image.shape[1], image.shape[0]), flags=interpol_mode)  # type: ignore
 
     if cv2_image.ndim == 3:
         cv2_image = cv2_image.transpose((2, 0, 1))  # HWC to CHW
@@ -604,7 +601,7 @@ def rotate(image: T, angle: float, interpolation: Optional[bool] = None) -> T:
     return cv2_image
 
 
-def resize(image: T, size: Tuple[int, int], interpolation: Optional[bool] = None) -> T:
+def resize(image: T, size: Tuple[int, int], interpolation: bool | None = None) -> T:
     """Resize an image to a given size.
 
     Parameters
@@ -613,7 +610,7 @@ def resize(image: T, size: Tuple[int, int], interpolation: Optional[bool] = None
         The image to resize as a [H, W] or [C, H, W] array.
     size : Tuple[int, int]
         The size to which the image should be resized as (height, width).
-    interpolation : Optional[bool], optional
+    interpolation : bool | None, optional
         Wether to use interpolation or not:
         - if False, the image is resized using the nearest neighbor interpolation;
         - if True, the image is resized using the linear interpolation for upscaling and the area interpolation for down-sampling;
@@ -622,12 +619,10 @@ def resize(image: T, size: Tuple[int, int], interpolation: Optional[bool] = None
 
     Returns
     -------
-    npt.NDArray[np.float  |  np.uint8  |  np.bool_]
+    npt.NDArray
         The resized image.
     """  # noqa: E501
-    from .safe_import import import_cv2
-
-    cv2 = import_cv2()
+    cv2 = import_cv2("fundus_toolkits")
 
     if np.issubdtype(image.dtype, np.floating):
         cv2_image = (image * 255).astype(np.uint8)
@@ -650,7 +645,7 @@ def resize(image: T, size: Tuple[int, int], interpolation: Optional[bool] = None
     if interpolation:
         interpol_mode = cv2.INTER_LINEAR if size[0] > image.shape[0] or size[1] > image.shape[1] else cv2.INTER_AREA
 
-    cv2_image = cv2.resize(cv2_image, (size[1], size[0]), interpolation=interpol_mode)
+    cv2_image = cv2.resize(cv2_image, (size[1], size[0]), interpolation=interpol_mode)  # type: ignore
 
     if cv2_image.ndim == 3:
         cv2_image = cv2_image.transpose((2, 0, 1))  # HWC to CHW
@@ -692,7 +687,7 @@ def find_centroid(
         the centroid of the connected component,
         and the fitted ellipse parameters or ABSENT if fit_ellipse is False.
     """
-    cv2 = import_cv2()
+    cv2 = import_cv2("fundus_toolkits")
     _, labels, stats, centroids = cv2.connectedComponentsWithStats(seg.astype(np.uint8), 4, cv2.CV_32S)  # type: ignore
     if stats.shape[0] == 1:
         return (seg, ABSENT) if not fit_ellipse else (seg, ABSENT, ABSENT)
