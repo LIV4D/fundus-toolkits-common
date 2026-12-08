@@ -73,6 +73,7 @@ class ReshapeMethod(str, Enum):
 
 
 type ReshapeMethods = Literal["resize", "crop", "raise"] | ReshapeMethod
+type PreprocessingMethod = Literal["clahe", "median"]
 
 
 class AVLabel(IntEnum):
@@ -130,6 +131,7 @@ class FundusData:
         self,
         image=None,
         *,
+        enhanced=None,
         roi_mask=None,
         roi_specs: FundusROISpecs | None = None,
         vessels=None,
@@ -149,6 +151,8 @@ class FundusData:
         if name is None:
             if isinstance(image, (str, Path)):
                 name = Path(image).stem
+            elif isinstance(enhanced, (str, Path)):
+                name = Path(enhanced).stem
             elif isinstance(vessels, (str, Path)):
                 name = Path(vessels).stem
             elif isinstance(av, (str, Path)):
@@ -195,6 +199,17 @@ class FundusData:
                 shape_ = roi_mask.shape[-2:]  # type: ignore[assignment]
         else:
             self._roi_mask = None
+
+        if enhanced is not None:
+            if check_validity:
+                enhanced = self.load_fundus_image(enhanced, shape_, reshape_method=reshape_method)
+            else:
+                assert isinstance(enhanced, np.ndarray), "The enhanced image must be a numpy array."
+            self._enhanced = enhanced
+            if shape_ is None:
+                shape_ = enhanced.shape[-2:]  # type: ignore[assignment]
+        else:
+            self._enhanced = None
 
         if vessels is not None:
             if check_validity:
@@ -268,6 +283,7 @@ class FundusData:
     def update(
         self,
         image: ImageSource | EllipsisType = ...,
+        enhanced: ImageSource | EllipsisType = ...,
         roi_mask: ImageSource | EllipsisType = ...,
         vessels: ImageSource | EllipsisType = ...,
         av: ImageSource | EllipsisType = ...,
@@ -290,6 +306,8 @@ class FundusData:
         ----------
         image : ImageSource | EllipsisType, optional
             If specified, update the fundus image.
+        enhanced : ImageSource | EllipsisType, optional
+            If specified, update the enhanced fundus image.
         roi_mask : ImageSource | EllipsisType, optional
             If specified, update the fundus mask.
         vessels : ImageSource | EllipsisType, optional
@@ -360,6 +378,8 @@ class FundusData:
 
         if image is not ...:
             other._image = roi_crop(other.load_fundus_image(image, **shape_opts))
+        if enhanced is not ...:
+            other._enhanced = roi_crop(other.load_fundus_image(enhanced, **shape_opts))
         if roi_mask is not ...:
             other._roi_mask = roi_crop(other.load_fundus_mask(roi_mask, **shape_opts))
             if other._roi_specs is not None:
@@ -400,6 +420,8 @@ class FundusData:
         self._immutable = immutable
         if self._image is not None:
             self._image.setflags(write=not immutable)
+        if self._enhanced is not None:
+            self._enhanced.setflags(write=not immutable)
         if self._roi_mask is not None:
             self._roi_mask.setflags(write=not immutable)
         if self._vessels is not None:
@@ -439,6 +461,7 @@ class FundusData:
     def from_folders(
         cls,
         image: PathLike | EllipsisType = ...,
+        enhanced: PathLike | EllipsisType = ...,
         roi_mask: PathLike | EllipsisType = ...,
         vessels: PathLike | EllipsisType = ...,
         av: PathLike | EllipsisType = ...,
@@ -451,6 +474,9 @@ class FundusData:
         ----------
         image : PathLike | Ellipsis, optional
             Folder containing the fundus images.
+
+        enhanced : PathLike | Ellipsis, optional
+            Folder containing the enhanced fundus images.
 
         roi_mask : PathLike | Ellipsis, optional
             Folder containing the fundus masks.
@@ -478,6 +504,7 @@ class FundusData:
 
         modalities = {
             "image": image,
+            "enhanced": enhanced,
             "roi_mask": roi_mask,
             "vessels": vessels,
             "av": av,
@@ -518,6 +545,8 @@ class FundusData:
         data = self if inplace else self.copy(mutable=True)
         if data._image is not None:
             data._image[:, mask] = 0
+        if data._enhanced is not None:
+            data._enhanced[:, mask] = 0
         if data._vessels is not None:
             data._vessels[mask] = False
         if data._av is not None:
@@ -530,6 +559,28 @@ class FundusData:
         if mutable:
             data._set_immutable_flag(False)
         return data
+
+    def preprocess(self, preprocessing: PreprocessingMethod = "clahe", *, inplace=False) -> Self:
+        """Preprocess the fundus image using CLAHE or median filtering.
+
+        Parameters
+        ----------
+        preprocessing : PreprocessingMethod, optional
+            The preprocessing method to use:
+            - "clahe": (default) apply CLAHE to each channel of the fundus image.
+            - "median": apply median filtering to each channel of the fundus image.
+        inplace : bool, optional
+            If True, update this FundusData in place and return it. Otherwise, return a new FundusData with the updated fields.
+
+        Returns
+        -------
+        Self
+            A copy of this FundusData with the preprocessed fundus image.
+        """
+        if self._image is None:
+            raise ValueError("No fundus image to preprocess.")
+        preprocessed_image = self.preprocess_fundus(self._image, roi_mask=self._roi_mask, method=preprocessing)
+        return self.update(enhanced=preprocessed_image, inplace=inplace)
 
     ####################################################################################################################
     #    === CHECK METHODS ===
@@ -973,6 +1024,43 @@ class FundusData:
         # --- Find the centroid ---
         return find_centroid(seg_.astype(np.bool_), fit_ellipse=fit_ellipse)
 
+    @classmethod
+    def preprocess_fundus(
+        cls,
+        fundus: npt.NDArray[np.float32],
+        *,
+        roi_mask: npt.NDArray[np.bool_] | None = None,
+        method: PreprocessingMethod = "clahe",
+    ) -> npt.NDArray[np.float32]:
+        """Preprocess a fundus image using CLAHE, Gray World or Retinex.
+
+        Parameters
+        ----------
+        fundus : npt.NDArray[np.float32]
+            The fundus image with shape (3, H, W) and in RGB format. Values are float32 in the range [0, 1].
+        roi_mask : npt.NDArray[np.bool_] | None, optional
+            The fundus ROI mask with shape (H, W). If provided, the preprocessing is applied only to the ROI.
+            by default None.
+        method : PreprocessingMethod, optional
+            The preprocessing method to use:
+            - "clahe": (default) apply CLAHE to each channel of the fundus image.
+            - "median": apply median filtering to each channel of the fundus image.
+
+        Returns
+        -------
+        npt.NDArray[np.float32]
+            The preprocessed fundus image with shape (3, H, W) and in RGB format. Values are float32 in the range [0, 1].
+        """
+        match method:
+            case "clahe":
+                if roi_mask is None:
+                    roi_mask = cls.load_fundus_mask(fundus, from_fundus=True, target_shape=fundus.shape[-2:])
+                return _clahe_preprocessing(fundus, roi_mask=roi_mask)
+            case "median":
+                return _median_preprocessing(fundus)
+            case _:
+                raise ValueError(f"Unknown preprocessing method: {method}")
+
     def infer_scale(self, method: Literal["od_macula", "od_diameter", "width"] | None = None) -> float:
         """Infer the scale of the fundus image in μm per pixel using optic disc, macula or vessels segmentation.
 
@@ -1028,6 +1116,18 @@ class FundusData:
         if self._image is None:
             raise AttributeError("The fundus image was not provided.")
         return self._image
+
+    @property
+    def enhanced(self) -> npt.NDArray[np.float32]:
+        """The enhanced fundus image with shape (3, H, W) and in RGB format. Values are float32 in the range [0, 1]."""
+        if self._enhanced is None:
+            raise AttributeError(
+                "The enhanced fundus image was not provided. Call `fundus_data.preprocess_image()` to compute it."
+            )
+        return self._enhanced
+
+    def has_enhanced(self) -> bool:
+        return self._enhanced is not None
 
     @property
     def has_roi_mask(self) -> bool:
@@ -1361,6 +1461,7 @@ class FundusData:
     def write_image(
         self,
         image: PathLike | None = None,
+        enhanced: PathLike | None = None,
         od: PathLike | None = None,
         macula: PathLike | None = None,
         vessels: PathLike | None = None,
@@ -1374,7 +1475,8 @@ class FundusData:
         ----------
         image : PathLike
             If provided, save the fundus image at the given path. If the path correspond to a directory, the image is saved in a file named `<name>.jpg` in that directory.
-
+        enhanced : PathLike
+            If provided, save the enhanced fundus image at the given path. If the path correspond to a directory, the image is saved in a file named `<name>.png` in that directory.
         od : PathLike
             If provided, save the optic disc segmentation at the given path. If the path correspond to a directory, the segmentation is saved in a file named `<name>.png` in that directory.
         macula : PathLike
@@ -1393,6 +1495,8 @@ class FundusData:
         """  # noqa: E501
         if image is not None:
             write_image(self.image, image, default_filename=f"{self.name}.jpg", on_exists=on_exists)
+        if enhanced is not None:
+            write_image(self.enhanced, enhanced, default_filename=f"{self.name}.png", on_exists=on_exists)
         if od is not None:
             write_image(self.od, od, default_filename=f"{self.name}.png", on_exists=on_exists)
         if macula is not None:
@@ -1471,6 +1575,9 @@ class FundusData:
         if self._image is not None:
             out._image, _ = transform.warp(self._image, src_top_left, dst_domain, channel_last=False)
             out._image = np.clip(out._image, 0, 1)
+        if self._enhanced is not None:
+            out._enhanced, _ = transform.warp(self._enhanced, src_top_left, dst_domain, channel_last=False)
+            out._enhanced = np.clip(out._enhanced, 0, 1)
         if self._roi_mask is not None:
             out._roi_mask, _ = transform.warp(self._roi_mask, src_top_left, dst_domain)
         if self._roi_specs is not None:
@@ -1598,6 +1705,8 @@ class FundusData:
         updated_data = {}
         if self._image is not None:
             updated_data["image"] = crop_roi(self._image)
+        if self._enhanced is not None:
+            updated_data["enhanced"] = crop_roi(self._enhanced)
         if self._roi_mask is not None:
             updated_data["roi_mask"] = crop_roi(self._roi_mask)
         if self._roi_specs is not None:
@@ -1638,6 +1747,8 @@ class FundusData:
         updated_data = {}
         if self._image is not None:
             updated_data["image"] = uncrop_roi(self._image)
+        if self._enhanced is not None:
+            updated_data["enhanced"] = uncrop_roi(self._enhanced)
         if self._roi_mask is not None:
             updated_data["roi_mask"] = uncrop_roi(self._roi_mask)
         if self._roi_specs is not None:
@@ -1842,3 +1953,87 @@ class FundusROISpecs:
                 radius = self.radius * t.s
                 return self.__class__(center, radius, None, None)
         return None
+
+
+def _clahe_preprocessing(fundus: npt.NDArray[np.float32], roi_mask: npt.NDArray[np.bool_]) -> npt.NDArray[np.float32]:
+    """Preprocessing based on Contrast Limited Adaptive Histogram Equalization (CLAHE).
+
+    This algorithm was used to annotate MAPLES-DR anatomical and pathological structures.
+
+    Parameters
+    ----------
+    fundus:
+        The fundus image as a BGR numpy array (height, width, 3).
+
+    Returns
+    -------
+        The preprocessed fundus image.
+
+    """
+    from glakit.safe_import import cv2
+
+    # Initial checks
+    assert isinstance(fundus, np.ndarray), f"Fundus image must be a numpy array instead of {type(fundus)}."
+    assert len(fundus.shape) == 3 and fundus.shape[0] == 3, (
+        f"Fundus image must be a 3-channel RGB image with shape (3, height, width) instead of {fundus.shape}."
+    )
+    assert roi_mask.shape == fundus.shape[1:], "Mask must have the same shape as the fundus image."
+
+    is_float = fundus.dtype in (np.float32, np.float64)
+    if is_float:
+        fundus = (fundus * 255).clip(0, 255).astype(np.uint8)
+    assert fundus.dtype == np.uint8, f"Fundus image must be a 8-bit unsigned integer array instead of {fundus.dtype}."
+    fundus = fundus.transpose(1, 2, 0)  # Convert to (height, width, 3) for OpenCV
+
+    # Preprocessing
+    mean_r = np.median(fundus[..., 0][roi_mask])
+    mean_g = np.median(fundus[..., 1][roi_mask])
+    mean_b = np.median(fundus[..., 2][roi_mask])
+    mean_channels = np.asarray([mean_r, mean_g, mean_b])
+
+    roi_mask = np.expand_dims(roi_mask, 2)
+
+    rgb = fundus.astype(np.float32)
+    rgb += (mean_channels - cv2.medianBlur(fundus, 151)) * roi_mask
+    rgb = rgb.clip(0, 255).astype(np.uint8)
+
+    lab = cv2.cvtColor(rgb, cv2.COLOR_RGB2LAB)
+    lab_layers = list(cv2.split(lab))
+    clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+    lab_layers[0] = clahe.apply(lab_layers[0])
+    lab = cv2.merge(lab_layers)
+    rgb = cv2.cvtColor(lab, cv2.COLOR_LAB2RGB)
+
+    img = rgb * roi_mask
+    img = img.transpose(2, 0, 1)  # Convert back to (3, height, width)
+    if is_float:
+        img = img.astype(np.float32) / 255
+    return img
+
+
+def _median_preprocessing(fundus: npt.NDArray[np.float32]) -> npt.NDArray[np.float32]:
+    """Preprocessing based on median filtering.
+
+    This algorithm is often used as a preprocessing step for automatic vessel segmentation.
+
+    Parameters
+    ----------
+    fundus:
+        The fundus image as a BGR numpy array (height, width, 3).
+
+    Returns
+    -------
+        The preprocessed fundus image.
+
+    """
+    from glakit.safe_import import cv2
+
+    assert isinstance(fundus, np.ndarray), f"Fundus image must be a numpy array instead of {type(fundus)}."
+    assert fundus.dtype == np.uint8, f"Fundus image must be a 8-bit unsigned integer array instead of {fundus.dtype}."
+    assert len(fundus.shape) == 3 and fundus.shape[2] == 3, (
+        "Fundus image must be a 3-channel RGB image with shape (height, width, 3) instead of {fundus.shape}."
+    )
+
+    k = np.max(fundus.shape) // 20 * 2 + 1
+    bg = cv2.medianBlur(fundus, k)
+    return cv2.addWeighted(fundus, 4, bg, -4, 128)
