@@ -1517,6 +1517,59 @@ class FundusData:
         AVLabel.UNK: np.array([0, 255, 0], np.uint8),  # Green
     }
 
+    def neoscope(self, labels_opacity=0.5, *, vessels_on_top=False, disc: bool = True, macula: bool = True):
+        """Visualize the fundus image and the provided segmentations using Neoscope.
+
+        Parameters
+        ----------
+        labels_opacity : float, optional
+            The opacity of the segmentation labels, by default 0.5.
+        vessels_on_top : bool, optional
+            If True, the vessels segmentation is drawn on top of the optic disc and macula segmentations, by default False.
+        view : Mosaic | View2D | None, optional
+            If provided, draw the fundus image and segmentations in the given Neoscope view. If None (default), create a new view.
+        disc : bool, optional
+            If True (default), draw the optic disc segmentation.
+        macula : bool, optional
+            If True (default), draw the macula segmentation.
+
+        Returns
+        -------
+        Mosaic | View2D
+            The Neoscope view containing the fundus image and segmentations.
+        """
+        import neoscope as ns
+
+        g = ns.layers.Group()
+        g["raw_fundus"] = ns.layers.Image(image=self._image)
+
+        COLORS = {
+            AVLabel.ART: "coral",
+            AVLabel.VEI: "cornflowerblue",
+            AVLabel.BOTH: "darkorchid",
+            AVLabel.UNK: "gray",
+            10: "white",
+            11: "teal",
+        }
+
+        if self._av is not None:
+            labels = self.av.copy()
+        elif self._vessels is not None:
+            labels = self.vessels * np.uint8(AVLabel.UNK)
+        else:
+            labels = np.zeros(self.shape, dtype=np.uint8)
+
+        if disc and self._od is not None:
+            od = self._od & ~self.vessels if vessels_on_top else self._od
+            labels[od] = 10
+
+        if macula and self._macula is not None:
+            macula_ = self._macula & ~self.vessels if vessels_on_top else self._macula
+            labels[macula_] = 11
+
+        g["anatomical_structures"] = ns.layers.Label(map=labels, colors=COLORS)
+        return g
+
     def draw(self, labels_opacity=0.5, *, vessels_on_top=False, view=None, disc: bool = True, macula: bool = True):
         from jppype import Mosaic, View2D
 
