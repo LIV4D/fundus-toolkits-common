@@ -1,1 +1,1 @@
-from .fundus_data import FundusData, AVLabel
+from .fundus_data import AV_COLORS, AVLabel, FundusData

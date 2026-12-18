@@ -11,9 +11,9 @@ from typing import TYPE_CHECKING, Literal, Self, TypedDict, overload
 
 import numpy as np
 import numpy.typing as npt
+from glakit.color import RGB
 from glakit.geometry import (
     ABSENT,
-    IntPoint,
     IntPointLike,
     IntRect,
     IntRectLike,
@@ -124,6 +124,15 @@ class AVLabel(IntEnum):
         if unknown is True:
             labels.add(AVLabel.UNK)
         return tuple(labels)
+
+
+AV_COLORS: dict[AVLabel, RGB] = {
+    AVLabel.BKG: RGB("grey"),
+    AVLabel.ART: RGB("#F62727"),  # tomato
+    AVLabel.VEI: RGB("#157CE3"),  # dodgerblue
+    AVLabel.BOTH: RGB("darkorchid"),
+    AVLabel.UNK: RGB("green"),
+}
 
 
 class FundusData:
@@ -1492,7 +1501,7 @@ class FundusData:
         ------
         AttributeError
             If one of the requested data to save was not provided.
-        """  # noqa: E501
+        """
         if image is not None:
             write_image(self.image, image, default_filename=f"{self.name}.jpg", on_exists=on_exists)
         if enhanced is not None:
@@ -1504,19 +1513,21 @@ class FundusData:
         if vessels is not None:
             write_image(self.vessels, vessels, default_filename=f"{self.name}.png", on_exists=on_exists)
         if av is not None:
-            av_color = label_map_to_rgb(self.av_not_masked, typing.cast(dict[int, np.ndarray], FundusData.AV_COLORS))
+            av_color = label_map_to_rgb(
+                self.av_not_masked,
+                {
+                    AVLabel.BKG: "black",
+                    AVLabel.ART: "red",
+                    AVLabel.VEI: "blue",
+                    AVLabel.BOTH: "magenta",
+                    AVLabel.UNK: "green",
+                },
+            )
             write_image(av_color, av, default_filename=f"{self.name}.png", on_exists=on_exists)
 
     ####################################################################################################################
     #    === VISUALISATION TOOLS ===
     ####################################################################################################################
-    AV_COLORS = {
-        AVLabel.ART: np.array([255, 0, 0], np.uint8),  # Red
-        AVLabel.VEI: np.array([0, 0, 255], np.uint8),  # Blue
-        AVLabel.BOTH: np.array([255, 0, 255], np.uint8),  # Magenta
-        AVLabel.UNK: np.array([0, 255, 0], np.uint8),  # Green
-    }
-
     def neoscope(self, labels_opacity=0.5, *, vessels_on_top=False, disc: bool = True, macula: bool = True):
         """Visualize the fundus image and the provided segmentations using Neoscope.
 
@@ -1541,16 +1552,12 @@ class FundusData:
         import neoscope as ns
 
         g = ns.layers.Group()
-        g["raw_fundus"] = ns.layers.Image(image=self._image)
+        if self._image is not None:
+            g["raw_fundus"] = ns.layers.Image(image=self._image)
+        if self._enhanced is not None:
+            g["enhanced_fundus"] = ns.layers.Image(image=self._enhanced, opacity=0.30)
 
-        COLORS = {
-            AVLabel.ART: "coral",
-            AVLabel.VEI: "cornflowerblue",
-            AVLabel.BOTH: "darkorchid",
-            AVLabel.UNK: "gray",
-            10: "white",
-            11: "teal",
-        }
+        COLORS = AV_COLORS | {10: "white", 11: "teal"}
 
         if self._av is not None:
             labels = self.av.copy()
@@ -1581,14 +1588,7 @@ class FundusData:
             view = View2D()
         view.add_image(self._image, "fundus")
 
-        COLORS = {
-            AVLabel.ART: "coral",
-            AVLabel.VEI: "cornflowerblue",
-            AVLabel.BOTH: "darkorchid",
-            AVLabel.UNK: "gray",
-            10: "white",
-            11: "teal",
-        }
+        COLORS = AV_COLORS | {10: "white", 11: "teal"}
 
         if self._av is not None:
             labels = self.av.copy()
